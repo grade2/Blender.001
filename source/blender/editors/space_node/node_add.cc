@@ -1622,6 +1622,23 @@ void NODE_OT_add_color(wmOperatorType *ot)
 /** \name New Node Tree Operator
  * \{ */
 
+static void vertex_node_tree_default_init(bContext *C, bNodeTree &tree)
+{
+  bNode *input = bke::node_add_node(C, tree, "VertexNodeInput"_ustr);
+  bNode *output = bke::node_add_node(C, tree, "VertexNodeOutput"_ustr);
+  input->location[0] = -300.0f;
+  output->location[0] = 100.0f;
+  output->flag |= NODE_DO_OUTPUT;
+  for (const UString name :
+       {"Position"_ustr, "Normal"_ustr, "Tangent"_ustr, "Handedness"_ustr}) {
+    bNodeSocket *from = bke::node_find_socket(*input, SOCK_OUT, name);
+    bNodeSocket *to = bke::node_find_socket(*output, SOCK_IN, name);
+    BLI_assert(from && to);
+    bke::node_add_link(tree, *input, *from, *output, *to);
+  }
+  bke::node_set_active(tree, *output);
+}
+
 static bNodeTree *new_node_tree_impl(bContext *C, StringRef treename, StringRef idname)
 {
   Main *bmain = CTX_data_main(C);
@@ -1666,7 +1683,23 @@ static wmOperatorStatus new_node_tree_exec(bContext *C, wmOperator *op)
     treename = type->ui_name.c_str();
   }
 
-  new_node_tree_impl(C, treename, idname);
+  bNodeTree *tree = new_node_tree_impl(C, treename, idname);
+  if (tree->type == NTREE_COMPUTE) {
+    bNode *input = bke::node_add_node(C, *tree, "ComputeNodeCurrentInstance"_ustr);
+    bNode *output = bke::node_add_node(C, *tree, "ComputeNodeOutput"_ustr);
+    input->location[0] = -300.0f;
+    output->location[0] = 100.0f;
+    bNodeSocket *from = bke::node_find_socket(*input, SOCK_OUT, "Instances"_ustr);
+    bNodeSocket *to = bke::node_find_socket(*output, SOCK_IN, "Instances"_ustr);
+    BLI_assert(from && to);
+    bke::node_add_link(*tree, *input, *from, *output, *to);
+    bke::node_set_active(*tree, *output);
+    BKE_ntree_update_after_single_tree_change(*CTX_data_main(C), *tree);
+  }
+  if (tree->type == NTREE_VERTEX) {
+    vertex_node_tree_default_init(C, *tree);
+    BKE_ntree_update_after_single_tree_change(*CTX_data_main(C), *tree);
+  }
 
   WM_event_add_notifier(C, NC_NODE | NA_ADDED, nullptr);
   return OPERATOR_FINISHED;

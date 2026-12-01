@@ -31,6 +31,7 @@
 
 #include "NOD_shader.h"
 #include "NOD_shader_nodes_inline.hh"
+#include "NOD_vertex.hh"
 
 #include "GPU_material.hh"
 #include "GPU_pass.hh"
@@ -99,6 +100,9 @@ struct GPUMaterial {
   bool has_surface_output = false;
   bool has_volume_output = false;
   bool has_displacement_output = false;
+  bool has_vertex_output = false;
+  bool vertex_compile_failed = false;
+  std::string vertex_tangent_uv_map;
 
   std::string name;
 
@@ -141,7 +145,8 @@ GPUMaterialFromNodeTreeResult GPU_material_from_nodetree(
     bool deferred_compilation,
     GPUCodegenCallbackFn callback,
     void *thunk,
-    GPUMaterialPassReplacementCallbackFn pass_replacement_cb)
+    GPUMaterialPassReplacementCallbackFn pass_replacement_cb,
+    bNodeTree *vertex_tree)
 {
   /* Search if this material is not already compiled. */
   for (LinkData &link : *gpumaterials) {
@@ -178,6 +183,19 @@ GPUMaterialFromNodeTreeResult GPU_material_from_nodetree(
   }
 
   ntreeGPUMaterialNodes(localtree, mat);
+
+  bNodeTree *local_vertex_tree = nullptr;
+  if (vertex_tree != nullptr) {
+    local_vertex_tree = bke::node_tree_add_tree(nullptr, "Vertex Inlined", "VertexNodeTree");
+    local_vertex_tree->flag |= NTREE_IS_GPU_SHADER_INTERNAL;
+    auto vertex_errors = ntreeGPUVertexNodes(*vertex_tree, *local_vertex_tree, mat);
+    for (const auto &error : vertex_errors) {
+      if (error.type == GPUMaterialFromNodeTreeResult::WarningType::Error) {
+        mat->vertex_compile_failed = true;
+      }
+    }
+    result.errors.extend(std::move(vertex_errors));
+  }
 
   gpu_material_ramp_texture_build(mat);
   gpu_material_sky_texture_build(mat);
@@ -217,6 +235,9 @@ GPUMaterialFromNodeTreeResult GPU_material_from_nodetree(
   /* Only free after GPU_pass_shader_get where gpu::UniformBuf read data from the local
    * tree. */
   BKE_id_free(nullptr, &localtree->id);
+  if (local_vertex_tree != nullptr) {
+    BKE_id_free(nullptr, &local_vertex_tree->id);
+  }
 
   /* Note that even if building the shader fails in some way, we want to keep
    * it to avoid trying to compile again and again, and simply do not use
@@ -338,6 +359,9 @@ gpu::Shader *GPU_material_get_shader(GPUMaterial *material)
 
 GPUMaterialStatus GPU_material_status(GPUMaterial *mat)
 {
+  if (mat->vertex_compile_failed) {
+    return GPU_MAT_FAILED;
+  }
   switch (GPU_pass_status(mat->pass)) {
     case GPU_PASS_SUCCESS:
       return GPU_MAT_SUCCESS;
@@ -564,6 +588,29 @@ void GPU_material_output_displacement(GPUMaterial *material, GPUNodeLink *link)
   if (!material->graph.outlink_displacement) {
     material->graph.outlink_displacement = link;
     material->has_displacement_output = true;
+  }
+}
+
+bool GPU_material_has_vertex_output(GPUMaterial *mat)
+{
+  return mat->has_vertex_output;
+}
+
+void GPU_material_vertex_tangent_uv_map_set(GPUMaterial *mat, const char *name)
+{
+  mat->vertex_tangent_uv_map = name;
+}
+
+const char *GPU_material_vertex_tangent_uv_map_get(const GPUMaterial *mat)
+{
+  return mat->vertex_tangent_uv_map.c_str();
+}
+
+void GPU_material_output_vertex(GPUMaterial *material, GPUNodeLink *link)
+{
+  if (!material->graph.outlink_vertex) {
+    material->graph.outlink_vertex = link;
+    material->has_vertex_output = true;
   }
 }
 

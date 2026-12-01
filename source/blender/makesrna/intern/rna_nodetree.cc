@@ -5576,6 +5576,18 @@ static void def_sh_attribute(BlenderRNA * /*brna*/, StructRNA *srna)
   RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_update_relations");
 }
 
+static void def_vertex_attribute(BlenderRNA * /*brna*/, StructRNA *srna)
+{
+  RNA_def_struct_sdna_from(srna, "NodeShaderAttribute", "storage");
+
+  PropertyRNA *prop = RNA_def_property(srna, "attribute_name", PROP_STRING, PROP_NONE);
+  RNA_def_property_string_sdna(prop, nullptr, "name");
+  RNA_def_property_ui_text(prop, "Attribute Name", "Geometry attribute to read at each vertex");
+  RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_update_relations");
+
+  RNA_def_struct_sdna_from(srna, "bNode", nullptr);
+}
+
 static void def_sh_tex(BlenderRNA * /*brna*/, StructRNA *srna)
 {
   PropertyRNA *prop;
@@ -5852,6 +5864,32 @@ static void def_sh_tex_image(BlenderRNA *brna, StructRNA *srna)
       prop, "Extension", "How the image is extrapolated past its original bounds");
   RNA_def_property_translation_context(prop, BLT_I18NCONTEXT_ID_IMAGE);
   RNA_def_property_update(prop, 0, "rna_Node_update");
+
+  prop = RNA_def_property(srna, "image_user", PROP_POINTER, PROP_NONE);
+  RNA_def_property_flag(prop, PROP_NEVER_NULL);
+  RNA_def_property_pointer_sdna(prop, nullptr, "iuser");
+  RNA_def_property_ui_text(
+      prop,
+      "Image User",
+      "Parameters defining which layer, pass and frame of the image is displayed");
+  RNA_def_property_update(prop, 0, "rna_Node_update");
+}
+
+static void def_vertex_texture_lod(BlenderRNA * /*brna*/, StructRNA *srna)
+{
+  PropertyRNA *prop;
+
+  prop = RNA_def_property(srna, "image", PROP_POINTER, PROP_NONE);
+  RNA_def_property_pointer_sdna(prop, nullptr, "id");
+  RNA_def_property_struct_type(prop, "Image");
+  RNA_def_property_flag(prop, PROP_EDITABLE);
+  RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
+  RNA_def_property_ui_text(prop, "Image", "");
+  RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_tex_image_update");
+  RNA_def_property_pointer_funcs(
+      prop, nullptr, nullptr, nullptr, "rna_Image_no_renderresult_or_viewer_poll");
+
+  RNA_def_struct_sdna_from(srna, "NodeTexImage", "storage");
 
   prop = RNA_def_property(srna, "image_user", PROP_POINTER, PROP_NONE);
   RNA_def_property_flag(prop, PROP_NEVER_NULL);
@@ -6517,6 +6555,70 @@ static void def_sh_uvmap(BlenderRNA * /*brna*/, StructRNA *srna)
 
   prop = RNA_def_property(srna, "uv_map", PROP_STRING, PROP_NONE);
   RNA_def_property_ui_text(prop, "UV Map", "UV coordinates to be used for mapping");
+  RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_update");
+
+  RNA_def_struct_sdna_from(srna, "bNode", nullptr);
+}
+
+static void def_vertex_uvmap(BlenderRNA * /*brna*/, StructRNA *srna)
+{
+  RNA_def_struct_sdna_from(srna, "NodeShaderUVMap", "storage");
+
+  PropertyRNA *prop = RNA_def_property(srna, "uv_map", PROP_STRING, PROP_NONE);
+  RNA_def_property_ui_text(prop, "UV Map", "UV coordinates to read at each vertex");
+  RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_update");
+
+  RNA_def_struct_sdna_from(srna, "bNode", nullptr);
+}
+
+static void def_compute_attribute(BlenderRNA * /*brna*/, StructRNA *srna)
+{
+  static const EnumPropertyItem data_types[] = {
+      {0, "FLOAT", 0, "Float", "Floating point instance field"},
+      {1, "INT", 0, "Integer", "Signed integer instance field"},
+      {2, "BOOLEAN", 0, "Boolean", "Boolean instance field"},
+      {3, "VECTOR", 0, "Vector", "Three-component instance field"},
+      {4, "COLOR", 0, "Color", "Four-component instance field"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  PropertyRNA *prop = RNA_def_property(srna, "data_type", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_sdna(prop, nullptr, "custom1");
+  RNA_def_property_enum_items(prop, data_types);
+  RNA_def_property_ui_text(prop, "Data Type", "Stored type of this named instance field");
+  RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_socket_update");
+}
+
+static void def_compute_compare(BlenderRNA * /*brna*/, StructRNA *srna)
+{
+  static const EnumPropertyItem operations[] = {
+      {0, "EQUAL", 0, "Equal", "A equals B"},
+      {1, "LESS_THAN", 0, "Less Than", "A is less than B"},
+      {2, "GREATER_THAN", 0, "Greater Than", "A is greater than B"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  PropertyRNA *prop = RNA_def_property(srna, "operation", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_sdna(prop, nullptr, "custom1");
+  RNA_def_property_enum_items(prop, operations);
+  RNA_def_property_ui_text(prop, "Operation", "Scalar comparison operation");
+  RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_update");
+}
+
+static void def_compute_grid_read(BlenderRNA * /*brna*/, StructRNA *srna)
+{
+  PropertyRNA *prop = RNA_def_property(srna, "reflection_mask", PROP_INT, PROP_NONE);
+  RNA_def_property_int_sdna(prop, nullptr, "custom1");
+  RNA_def_property_range(prop, 0, 3);
+  RNA_def_property_ui_text(
+      prop, "Reflection Mask", "Reflect state Y at X boundaries (bit 1) and state Z at Y boundaries (bit 2)");
+  RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_update");
+}
+
+static void def_vertex_output(BlenderRNA * /*brna*/, StructRNA *srna)
+{
+  RNA_def_struct_sdna_from(srna, "NodeShaderUVMap", "storage");
+
+  PropertyRNA *prop = RNA_def_property(srna, "uv_map", PROP_STRING, PROP_NONE);
+  RNA_def_property_ui_text(prop, "UV Map", "UV map used for the output tangent basis");
   RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_update");
 
   RNA_def_struct_sdna_from(srna, "bNode", nullptr);
@@ -10471,6 +10573,8 @@ static void rna_def_nodetree(BlenderRNA *brna)
       {NTREE_TEXTURE, "TEXTURE", ICON_TEXTURE, "Texture", "Texture nodes"},
       {NTREE_COMPOSIT, "COMPOSITING", ICON_RENDERLAYERS, "Compositing", "Compositing nodes"},
       {NTREE_GEOMETRY, "GEOMETRY", ICON_GEOMETRY_NODES, "Geometry", "Geometry nodes"},
+      {NTREE_VERTEX, "VERTEX", ICON_NODETREE, "Vertex", "GPU vertex deformation nodes"},
+      {NTREE_COMPUTE, "COMPUTE", ICON_NODETREE, "Compute", "GPU instance and buffer computation nodes"},
       {0, nullptr, 0, nullptr, nullptr},
   };
 
@@ -10717,6 +10821,22 @@ static void rna_def_shader_nodetree(BlenderRNA *brna)
   RNA_def_function_return(func, parm);
 }
 
+static void rna_def_compute_nodetree(BlenderRNA *brna)
+{
+  StructRNA *srna = RNA_def_struct(brna, "ComputeNodeTree", "NodeTree");
+  RNA_def_struct_ui_text(srna, "Compute Node Tree", "Node tree for GPU instances and buffers");
+  RNA_def_struct_sdna(srna, "bNodeTree");
+  RNA_def_struct_ui_icon(srna, ICON_NODETREE);
+}
+
+static void rna_def_vertex_nodetree(BlenderRNA *brna)
+{
+  StructRNA *srna = RNA_def_struct(brna, "VertexNodeTree", "NodeTree");
+  RNA_def_struct_ui_text(srna, "Vertex Node Tree", "Node tree for GPU vertex deformation");
+  RNA_def_struct_sdna(srna, "bNodeTree");
+  RNA_def_struct_ui_icon(srna, ICON_NODETREE);
+}
+
 static void rna_def_texture_nodetree(BlenderRNA *brna)
 {
   StructRNA *srna;
@@ -10895,6 +11015,15 @@ static void rna_def_nodes(BlenderRNA *brna)
                           const char *struct_name,
                           void (*func)(BlenderRNA *, StructRNA *) = nullptr) {
     StructRNA *srna = define_specific_node(brna, struct_name, base_name);
+    if (StringRef(struct_name).startswith("ComputeNode")) {
+      /* An inherited builtin RNA class function binds NodeInternal as self type. Define
+       * the bridge on the concrete type so its registered native poll is consulted. */
+      FunctionRNA *poll = RNA_def_function(srna, "poll", "rna_NodeInternal_poll");
+      RNA_def_function_flag(poll, FUNC_NO_SELF | FUNC_USE_SELF_TYPE);
+      RNA_def_function_return(poll, RNA_def_boolean(poll, "visible", false, "", ""));
+      PropertyRNA *tree = RNA_def_pointer(poll, "node_tree", "NodeTree", "Node Tree", "");
+      RNA_def_parameter_flags(tree, PropertyFlag(0), PARM_REQUIRED);
+    }
     if (func) {
       func(brna, srna);
     }
@@ -11497,6 +11626,50 @@ static void rna_def_nodes(BlenderRNA *brna)
   define("GeometryNode", "GeometryNodeXPBDSolver");
 
 
+  define("NodeInternal", "ComputeNodeGrid", def_group);
+  define("NodeInternal", "ComputeNodeGridRead", def_compute_grid_read);
+  define("NodeInternal", "ComputeNodeGridCoordinates", nullptr);
+  define("NodeInternal", "ComputeNodeGridTime", nullptr);
+  define("NodeInternal", "ComputeNodeComposeMatrix", nullptr);
+  define("NodeInternal", "ComputeNodeTransformInstancesMatrix", nullptr);
+  define("NodeInternal", "ComputeNodeCompare", def_compute_compare);
+  define("NodeInternal", "ComputeNodeSwitch", nullptr);
+  define("NodeInternal", "ComputeNodeRandom", nullptr);
+  define("NodeInternal", "ComputeNodeTime", nullptr);
+  define("NodeInternal", "ComputeNodeCamera", nullptr);
+  define("NodeInternal", "ComputeNodeCurrentInstance", nullptr);
+  define("NodeInternal", "ComputeNodeDuplicateInstances", nullptr);
+  define("NodeInternal", "ComputeNodeTransformInstances", nullptr);
+  define("NodeInternal", "ComputeNodeJoinInstances", nullptr);
+  define("NodeInternal", "ComputeNodeDeleteInstances", nullptr);
+  define("NodeInternal", "ComputeNodeOutput", nullptr);
+  define("NodeInternal", "ComputeNodeSelectLOD", nullptr);
+  define("NodeInternal", "ComputeNodeLODSource", nullptr);
+  define("NodeInternal", "ComputeNodeBufferAllocate", nullptr);
+  define("NodeInternal", "ComputeNodeBufferFill", nullptr);
+  define("NodeInternal", "ComputeNodeBufferRead", nullptr);
+  define("NodeInternal", "ComputeNodeBufferAtomicAdd", nullptr);
+  define("NodeInternal", "ComputeNodeBufferAtomicMin", nullptr);
+  define("NodeInternal", "ComputeNodeBufferAtomicMax", nullptr);
+  define("NodeInternal", "ComputeNodeBufferCompact", nullptr);
+  define("NodeInternal", "ComputeNodeBufferPrefixSum", nullptr);
+  define("NodeInternal", "ComputeNodeBufferReduce", nullptr);
+  define("NodeInternal", "ComputeNodeBufferWrite", nullptr);
+  define("NodeInternal", "ComputeNodeIndex", nullptr);
+  define("NodeInternal", "ComputeNodeStreamInfo", nullptr);
+  define("NodeInternal", "ComputeNodeBufferInfo", nullptr);
+  define("NodeInternal", "ComputeNodeSetAttribute", def_compute_attribute);
+  define("NodeInternal", "ComputeNodeNamedAttribute", def_compute_attribute);
+  define("NodeInternal", "ComputeNodeGroup", def_group);
+
+  define("NodeInternal", "VertexNodeInput", nullptr);
+  define("NodeInternal", "VertexNodeGridSample", nullptr);
+  define("NodeInternal", "VertexNodeAttribute", def_vertex_attribute);
+  define("NodeInternal", "VertexNodeUVMap", def_vertex_uvmap);
+  define("NodeInternal", "VertexNodeTextureSampleLOD", def_vertex_texture_lod);
+  define("NodeInternal", "VertexNodeOutput", def_vertex_output);
+  define("NodeInternal", "VertexNodeGroup", def_group);
+
   /* Node group types are currently defined for each tree type individually. */
   define("ShaderNode", "ShaderNodeGroup", def_group);
   define("CompositorNode", "CompositorNodeGroup", def_group);
@@ -11524,6 +11697,8 @@ void RNA_def_nodetree(BlenderRNA *brna)
 
   rna_def_composite_nodetree(brna);
   rna_def_shader_nodetree(brna);
+  rna_def_vertex_nodetree(brna);
+  rna_def_compute_nodetree(brna);
   rna_def_texture_nodetree(brna);
   rna_def_geometry_nodetree(brna);
 

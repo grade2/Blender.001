@@ -147,7 +147,9 @@ MaterialPass MaterialModule::material_pass_get(Object *ob,
                                                           default_surface->nodetree;
 
   /* We can't defer compilation in viewport image render, since we can't re-sync.(See #130235) */
-  bool use_deferred_compilation = !inst_.is_viewport_image_render;
+  bool use_deferred_compilation = !inst_.is_viewport_image_render &&
+                                  !(geometry_type == MAT_GEOM_MESH &&
+                                    blender_mat->vertex_node_tree != nullptr);
 
   const bool is_volume = ELEM(pipeline_type, MAT_PIPE_VOLUME_OCCUPANCY, MAT_PIPE_VOLUME_MATERIAL);
   blender::Material *default_mat = is_volume ? default_volume : default_surface;

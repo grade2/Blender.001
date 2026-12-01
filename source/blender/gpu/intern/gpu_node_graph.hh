@@ -71,6 +71,7 @@ enum GPUNodeTag {
   GPU_NODE_TAG_AOV = (1 << 4),
   GPU_NODE_TAG_FUNCTION = (1 << 5),
   GPU_NODE_TAG_COMPOSITOR = (1 << 6),
+  GPU_NODE_TAG_VERTEX = (1 << 7),
 };
 
 ENUM_OPERATORS(GPUNodeTag)
@@ -196,6 +197,7 @@ struct GPUNodeGraph {
   GPUNodeLink *outlink_surface;
   GPUNodeLink *outlink_volume;
   GPUNodeLink *outlink_displacement;
+  GPUNodeLink *outlink_vertex;
   GPUNodeLink *outlink_thickness;
   /* List of GPUNodeGraphOutputLink */
   ListBaseT<GPUNodeGraphOutputLink> outlink_aovs;

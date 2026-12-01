@@ -631,6 +631,9 @@ struct Object {
   /** Object duplicator for group. */
   struct Collection *instance_collection = nullptr;
 
+  /** Shared object-level GPU compute graph; a regular node-tree ID, not embedded data. */
+  struct bNodeTree *compute_node_tree = nullptr;
+
   /** If fluidsim enabled, store additional settings. */
   struct FluidsimSettings *fluidsimSettings DNA_DEPRECATED =
       nullptr; /* XXX deprecated... replaced by mantaflow, keep for readfile */

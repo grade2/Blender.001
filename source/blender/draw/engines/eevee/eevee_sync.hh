@@ -70,6 +70,7 @@ class SyncModule {
                    struct HairParticleInfo const *hair_particle = nullptr);
 
  private:
+  void sync_compute_mesh(const ObjectRef &ob_ref);
   void sync_common_passes(const Material &material,
                           FunctionRef<void(const MaterialPass &)> sync_cb);
   void sync_volume_passes(const ObjectHandle &ob_handle,

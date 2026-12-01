@@ -691,7 +691,10 @@ void ForwardPipeline::render(View &view,
   GPU_debug_group_end();
 
   if (has_transparent_) {
-    inst_.manager->submit(transparent_ps_, view);
+    if (!inst_.manager->transparent_resource_budget_valid()) {
+      inst_.info_append("Compute transparency exceeds the explicit 4096 resource slot budget");
+    }
+    inst_.manager->submit_transparent(transparent_ps_, view);
   }
 
   combined_fb.bind();

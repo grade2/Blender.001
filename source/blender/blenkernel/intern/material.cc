@@ -184,9 +184,10 @@ static void material_foreach_id(ID *id, LibraryForeachIDData *data)
 {
   Material *material = reinterpret_cast<Material *>(id);
 
-  /* Node-trees **are owned by IDs**, treat them as mere sub-data and not real ID! */
+  /* The shader tree is embedded; the vertex tree is an ordinary shared ID. */
   BKE_LIB_FOREACHID_PROCESS_FUNCTION_CALL(
       data, BKE_library_foreach_ID_embedded(data, (ID **)&material->nodetree));
+  BKE_LIB_FOREACHID_PROCESS_IDSUPER(data, material->vertex_node_tree, IDWALK_CB_USER);
   if (material->texpaintslot != nullptr) {
     BKE_LIB_FOREACHID_PROCESS_IDSUPER(data, material->texpaintslot->ima, IDWALK_CB_NOP);
   }
@@ -270,7 +271,7 @@ static void material_blend_read_data(BlendDataReader *reader, ID *id)
 IDTypeInfo IDType_ID_MA = {
     .id_code = Material::id_type,
     .id_filter = FILTER_ID_MA,
-    .dependencies_id_types = FILTER_ID_TE | FILTER_ID_GR,
+    .dependencies_id_types = FILTER_ID_TE | FILTER_ID_GR | FILTER_ID_NT,
     .main_listbase_index = INDEX_ID_MA,
     .struct_size = sizeof(Material),
     .name = "Material",

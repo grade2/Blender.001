@@ -385,6 +385,11 @@ class ShaderNodesInliner {
       }
     };
 
+    if (src_tree_.type == NTREE_VERTEX) {
+      add_output_type("VertexNodeOutput"_ustr);
+      return output_sockets;
+    }
+
     /* owner_id can be null for DefaultSurfaceNodeTree. */
     ID_Type tree_type = src_tree_.owner_id ? src_tree_.owner_id->id_type() : ID_MA;
 

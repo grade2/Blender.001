@@ -9,11 +9,14 @@
  * and static shader usage.
  */
 
+#include "CLG_log.h"
+
 #include "GPU_capabilities.hh"
 
 #include "BKE_material.hh"
 #include "BKE_node_runtime.hh"
 
+#include "DNA_customdata_types.h"
 #include "DNA_world_types.h"
 
 #include "gpu_shader_create_info.hh"
@@ -27,6 +30,8 @@
 #include <fmt/format.h>
 
 namespace blender::eevee {
+
+static CLG_LogRef LOG = {"eevee.shader"};
 
 /* -------------------------------------------------------------------- */
 /** \name Module
@@ -1021,6 +1026,8 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
     }
   }
   info.compilation_constant(gpu::shader::Type::bool_t, "use_transparency", use_transparency);
+  info.compilation_constant(gpu::shader::Type::bool_t, "use_compute_grid",
+                            GPU_material_flag_get(gpumat, GPU_MATFLAG_COMPUTE_GRID));
 
   const bool use_raycast = (GPU_material_flag_get(gpumat, GPU_MATFLAG_RAYCAST) &&
                             ELEM(pipeline_type, MAT_PIPE_DEFERRED, MAT_PIPE_FORWARD));
@@ -1334,11 +1341,16 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
                                          (displacement_type != MAT_DISPLACEMENT_BUMP) &&
                                          !ELEM(geometry_type, MAT_GEOM_WORLD, MAT_GEOM_VOLUME);
 
+    const bool use_vertex_nodes = geometry_type == MAT_GEOM_MESH && !codegen.vertex.empty();
+    if (use_vertex_nodes) {
+      info.define("MAT_VERTEX_NODES");
+    }
+
     Vector<StringRefNull> dependencies = {};
     /* Needed for KernelGlobals and ShadingData. */
     dependencies.append("eevee_nodetree_lib.bsl.hh");
 
-    if (use_vertex_displacement) {
+    if (use_vertex_displacement || use_vertex_nodes) {
       for (const auto &graph : codegen.material_functions) {
         vert_gen << graph.serialized;
         dependencies.extend(graph.dependencies);
@@ -1356,6 +1368,32 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
     if (use_vertex_displacement) {
       dependencies.append("eevee_geom_types_lib.bsl.hh");
       dependencies.extend(codegen.displacement.dependencies);
+    }
+
+    if (use_vertex_nodes) {
+      vert_gen << "float4x4 nodetree_vertex(KernelGlobals kg, _ref(ShadingData, sd))\n{\n";
+      vert_gen << codegen.vertex.serialized;
+      vert_gen << "}\n\n";
+      dependencies.extend(codegen.vertex.dependencies);
+
+      const GPUMaterialAttribute *tangent_attribute = nullptr;
+      for (const GPUMaterialAttribute &attr : GPU_material_attributes(gpumat)) {
+        if (attr.type == CD_TANGENT &&
+            StringRef(attr.name) == GPU_material_vertex_tangent_uv_map_get(gpumat))
+        {
+          tangent_attribute = &attr;
+          break;
+        }
+      }
+      BLI_assert(tangent_attribute != nullptr);
+      vert_gen << "float4 vertex_tangent_load() { return ";
+      vert_gen << (tangent_attribute ? tangent_attribute->input_name : "float4(0, 0, 0, 1)");
+      vert_gen << "; }\n";
+      vert_gen << "void vertex_tangent_store(float4 tangent) {\n";
+      if (tangent_attribute) {
+        vert_gen << "var_attrs.v" << tangent_attribute->id << " = tangent;\n";
+      }
+      vert_gen << "}\n\n";
     }
 
     info.generated_sources.append(
@@ -1508,8 +1546,9 @@ static GPUPass *pass_replacement_cb(void *void_thunk, GPUMaterial *mat)
                          eMaterialPipeline::MAT_PIPE_PREPASS_FORWARD_VELOCITY,
                          eMaterialPipeline::MAT_PIPE_PREPASS_PLANAR);
 
-  bool has_vertex_displacement = GPU_material_has_displacement_output(mat) &&
-                                 displacement_type != eMaterialDisplacement::MAT_DISPLACEMENT_BUMP;
+  bool has_vertex_displacement = GPU_material_has_vertex_output(mat) ||
+                                 (GPU_material_has_displacement_output(mat) &&
+                                  displacement_type != eMaterialDisplacement::MAT_DISPLACEMENT_BUMP);
   bool has_transparency = GPU_material_flag_get(mat, GPU_MATFLAG_TRANSPARENT) ||
                           geometry_type == MAT_GEOM_GSPLAT;
   bool has_shadow_transparency = has_transparency && transparent_shadows;
@@ -1536,13 +1575,16 @@ static GPUPass *pass_replacement_cb(void *void_thunk, GPUMaterial *mat)
 static void store_node_tree_errors(GPUMaterialFromNodeTreeResult &material_from_tree)
 {
   Depsgraph *depsgraph = DRW_context_get()->depsgraph;
-  if (!depsgraph) {
-    return;
-  }
-  if (!DEG_is_active(depsgraph)) {
-    return;
-  }
+  const bool store_node_errors = depsgraph && DEG_is_active(depsgraph);
   for (const GPUMaterialFromNodeTreeResult::Error &error : material_from_tree.errors) {
+    if (error.node == nullptr) {
+      /* Structural errors (for example an empty tree) have no node to decorate. */
+      CLOG_ERROR(&LOG, "%s", error.message.c_str());
+      continue;
+    }
+    if (!store_node_errors) {
+      continue;
+    }
     const bNodeTree &tree = error.node->owner_tree();
     if (const bNodeTree *tree_orig = DEG_get_original(&tree)) {
       std::lock_guard lock(tree_orig->runtime->shader_node_errors_mutex);
@@ -1582,7 +1624,10 @@ GPUMaterial *ShaderModule::material_shader_get(blender::Material *blender_mat,
       deferred_compilation,
       codegen_callback,
       &thunk,
-      is_default_material ? nullptr : pass_replacement_cb);
+      is_default_material ? nullptr : pass_replacement_cb,
+      (geometry_type == MAT_GEOM_MESH &&
+       !ELEM(pipeline_type, MAT_PIPE_VOLUME_MATERIAL, MAT_PIPE_VOLUME_OCCUPANCY)) ?
+          blender_mat->vertex_node_tree : nullptr);
   store_node_tree_errors(material_from_tree);
   return material_from_tree.material;
 }

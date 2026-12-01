@@ -86,7 +86,8 @@ void ntreeShaderEndExecTree_internal(bNodeTreeExec *exec);
 void ntreeExecGPUNodes(bNodeTreeExec *exec,
                        GPUMaterial *mat,
                        bNode *output_node,
-                       const int *depth_level = nullptr);
+                       const int *depth_level = nullptr,
+                       bool *r_execution_failed = nullptr);
 
 void get_XYZ_to_RGB_for_gpu(XYZ_to_RGB *data);
 

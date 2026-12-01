@@ -11,6 +11,7 @@
 #include "eevee_reverse_z_lib.bsl.hh"
 #include "eevee_surf_common.bsl.hh"
 #include "eevee_velocity.bsl.hh"
+#include "eevee_vertex_lib.bsl.hh"
 
 namespace eevee {
 
@@ -63,18 +64,6 @@ struct GeomMeshVertIn {
 
   interp.P = obj.point_object_to_world(vert_in.pos);
   interp.N = normalize(obj.normal_object_to_world(vert_in.nor));
-  if (pipe.use_velocity) [[static_branch]] {
-    float3 prv, nxt;
-    geo_vel.local_position_deltas(vert_in.pos, vert_id, prv, nxt, resource_id);
-    /* FIXME(fclem): Evaluating before displacement avoid displacement being treated as motion but
-     * ignores motion from animated displacement. Supporting animated displacement motion vectors
-     * would require evaluating the nodetree multiple time with different nodetree UBOs evaluated
-     * at different times, but also with different attributes (maybe we could assume static
-     * attribute at least). */
-    geo_vel.vertex_velocity(
-        prv, vert_in.pos, nxt, motion.prev, motion.next, resource_id, obj.model);
-  }
-
   ObjectInfos ob_infos = infos.get(resource_id);
   /* Compute Original Coordinate (ORCO). */
   float3 lP_orco = vert_in.pos * ob_infos.orco_mul + ob_infos.orco_add;
@@ -84,6 +73,22 @@ struct GeomMeshVertIn {
 
   attrib_load(MeshVertex{vert_in.pos, to_float3x3(obj.model_inverse), lP_orco});
 
+  vertex_nodes_apply(kg, obj, vert_in.pos, vert_in.nor, sd, interp);
+  if (pipe.use_velocity) [[static_branch]] {
+    float3 prv, nxt;
+    geo_vel.local_position_deltas(vert_in.pos, vert_id, prv, nxt, resource_id);
+    float3 position = vert_in.pos;
+#ifdef MAT_VERTEX_NODES
+    position = obj.point_world_to_object(interp.P);
+    float3 vertex_offset = position - vert_in.pos;
+    prv += vertex_offset;
+    nxt += vertex_offset;
+#endif
+    /* Graph time samples and past attributes are not retained. Static object-space
+     * graphs support rigid object motion; animated graph/mesh deformation does not. */
+    geo_vel.vertex_velocity(
+        prv, position, nxt, motion.prev, motion.next, resource_id, obj.model);
+  }
   interp.P += nodetree_displacement(kg, sd);
 
   if (pipe.use_clip_plane) [[static_branch]] {

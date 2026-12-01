@@ -8,14 +8,22 @@
  * Converts the different renderable object types to draw-calls.
  */
 
+#include <cstdio>
+
+#include "BKE_material.hh"
+#include "BKE_node_runtime.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
+#include "BKE_scene.hh"
 #include "DNA_curves_types.h"
 #include "DNA_modifier_types.h"
 #include "DNA_particle_types.h"
 #include "DNA_pointcloud_types.h"
 #include "DNA_volume_types.h"
 
+#include "DEG_depsgraph_query.hh"
+
+#include "draw_context_private.hh"
 #include "draw_cache.hh"
 #include "draw_common.hh"
 #include "draw_sculpt.hh"
@@ -128,6 +136,7 @@ void SyncModule::sync_alpha_blended_passes(const ObjectHandle &ob_handle,
   }
 
   blender::Material *blender_mat = GPU_material_get_material(material.shading.gpumat);
+  inst_.manager->register_transparent_resources(ob_handle.res_handle);
 
   for (int instance : IndexRange(ob_handle.instances_count())) {
     PassMain::Sub *prepass = nullptr;
@@ -167,6 +176,7 @@ void SyncModule::sync_common(const ObjectHandle &ob_handle,
 
     const bool has_displacement = GPU_material_has_displacement_output(gpu_material) &&
                                   (bl_material->displacement_method != MA_DISPLACEMENT_BUMP);
+    const bool has_vertex_nodes = GPU_material_has_vertex_output(gpu_material);
     const bool has_time_node = GPU_material_flag_get(gpu_material, GPU_MATFLAG_SCENE_TIME);
     const bool mat_has_shadow_offset = GPU_material_flag_get(gpu_material,
                                                              GPU_MATFLAG_SHADOW_OFFSET);
@@ -175,9 +185,10 @@ void SyncModule::sync_common(const ObjectHandle &ob_handle,
     has_transparent_shadows |= material->has_transparent_shadows;
     has_shadow_offset |= mat_has_shadow_offset;
     has_time_dependent_shadows |= has_time_node && (material->has_transparent_shadows ||
-                                                    has_displacement || mat_has_shadow_offset);
+                                                     has_displacement || has_vertex_nodes ||
+                                                     mat_has_shadow_offset);
 
-    if (has_displacement || mat_has_shadow_offset) {
+    if (has_displacement || has_vertex_nodes || mat_has_shadow_offset) {
       inflate_bounds = math::max(inflate_bounds, bl_material->inflate_bounds);
     }
 
@@ -209,6 +220,136 @@ void SyncModule::sync_common(const ObjectHandle &ob_handle,
 /** \name Mesh
  * \{ */
 
+void SyncModule::sync_compute_mesh(const ObjectRef &ob_ref)
+{
+  auto report = [&](const std::string &message) {
+    inst_.info_append("Compute Instances ({}): {}", ob_ref.object->id.name + 2, message);
+    fprintf(stderr, "Compute Instances (%s): %s\n", ob_ref.object->id.name + 2, message.c_str());
+  };
+  nodes::compute::CompileGridResult grid;
+  ob_ref.object->compute_node_tree->ensure_topology_cache();
+  if (!ob_ref.object->compute_node_tree->nodes_by_type("ComputeNodeGrid"_ustr).is_empty()) {
+    grid = nodes::compute::compile_grid(*ob_ref.object->compute_node_tree);
+  }
+  if (!grid.errors.is_empty()) {
+    for (const auto &error : grid.errors) { report(error.node + ": " + error.message); }
+    return;
+  }
+  if (!grid.program.phases.is_empty()) {
+    std::string grid_error;
+    if (!inst_.manager->register_compute_grid(ob_ref, grid, BKE_scene_frame_get(inst_.scene), grid_error)) {
+      report(grid_error);
+      return;
+    }
+  }
+  nodes::compute::CompileResult compiled = nodes::compute::compile(*ob_ref.object->compute_node_tree);
+  if (!compiled.valid()) {
+    for (const nodes::compute::CompileError &error : compiled.errors) {
+      report(error.node + ": " + error.message);
+    }
+    return;
+  }
+  /* Resolve explicit sources through the dependency graph; never draw original unevaluated data. */
+  for (nodes::compute::GeometrySource &geometry : compiled.program.geometries) {
+    geometry.object = DEG_get_evaluated(inst_.depsgraph, geometry.object);
+    if (!geometry.object || geometry.object->type != OB_MESH) {
+      report("LOD source is not an available evaluated mesh");
+      return;
+    }
+  }
+  ResourceHandleRange source = inst_.manager->unique_handle(ob_ref);
+  ObjectHandle source_handle = sync_object(ob_ref, source);
+  MaterialArray &materials = inst_.materials.material_array_get(source_handle, false);
+  float inflate_bounds = 0.0f;
+  bool compute_alpha_blend = false;
+  bool compute_shadow_offset = false;
+  for (Material &material : materials.materials) {
+    if (material.has_volume) {
+      report("Volume materials are unsupported for computed mesh instances");
+      return;
+    }
+    GPUMaterial *gpu_material = material.shading.gpumat;
+    compute_alpha_blend |= material.is_alpha_blend_transparent;
+    const bool material_shadow_offset = GPU_material_flag_get(gpu_material, GPU_MATFLAG_SHADOW_OFFSET);
+    compute_shadow_offset |= material_shadow_offset;
+    blender::Material *bl_material = GPU_material_get_material(gpu_material);
+    if (GPU_material_has_vertex_output(gpu_material) ||
+        GPU_material_has_displacement_output(gpu_material) || material_shadow_offset)
+    {
+      inflate_bounds = math::max(inflate_bounds, bl_material->inflate_bounds);
+    }
+  }
+  /* All levels use the source object's material slots while fetching their own corner-domain
+   * VBO/IBO. This keeps per-object material ownership independent from LOD references. */
+  Vector<Span<draw::Batch *>> batches;
+  Vector<Object *> objects;
+  objects.append(ob_ref.object);
+  for (const nodes::compute::GeometrySource &geometry : compiled.program.geometries) {
+    objects.append(geometry.object);
+  }
+  for (Object *object : objects) {
+    if (math::max(1, BKE_object_material_count_eval(object)) != materials.gpu_materials.size()) {
+      report("LOD mesh material slots must match the source object");
+      return;
+    }
+    draw::drw_batch_cache_validate(object);
+    Span<draw::Batch *> geometry = DRW_cache_object_surface_material_get(object, materials.gpu_materials);
+    if (geometry.size() != materials.gpu_materials.size()) {
+      report("LOD mesh material slots must match the source object");
+      return;
+    }
+    batches.append(geometry);
+    draw::drw_batch_cache_generate_requested_delayed(object);
+  }
+  std::string error;
+  compute::Runtime::Context context;
+  context.frame = BKE_scene_frame_get(inst_.scene);
+  context.seconds = context.frame * inst_.scene->r.frs_sec_base / float(inst_.scene->r.frs_sec);
+  context.camera_position = inst_.camera.position();
+  context.camera_direction = -inst_.camera.forward();
+  context.viewport_size = float2(inst_.film.display_extent_get());
+  Manager::ComputeObjectResources *resources = inst_.manager->compute_resource_handle(
+      ob_ref, std::move(compiled.program), source, inflate_bounds, context, error);
+  if (!resources) {
+    report(error);
+    return;
+  }
+  inst_.manager->extract_object_attributes(source, ob_ref, materials.gpu_materials);
+  inst_.cryptomatte.sync_object(source_handle);
+  for (const int g : resources->geometries.index_range()) {
+    const Manager::ComputeGeometryResources &geometry = resources->geometries[g];
+    for (int sign = 0; sign < 2; sign++) {
+      ResourceHandleRange range = sign ? geometry.negative : geometry.positive;
+      inst_.shadows.sync_compute_object(ob_ref, range, uint(g * 2 + sign),
+                                        compute_alpha_blend, compute_shadow_offset);
+      for (const int material_index : materials.gpu_materials.index_range()) {
+        draw::Batch *batch = batches[g][material_index];
+        if (!batch) {
+          continue;
+        }
+        Material &material = materials.materials[material_index];
+        inst_.cryptomatte.sync_material(GPU_material_get_material(material.shading.gpumat));
+        sync_common_passes(material, [&](const MaterialPass &pass) {
+          geometry_call(inst_.manager->bind_compute_grid(pass.sub_pass, ob_ref), batch, range);
+        });
+        if (material.is_alpha_blend_transparent &&
+            !(ob_ref.object->visibility_flag & OB_HIDE_CAMERA))
+        {
+          inst_.manager->register_transparent_resources(range, true);
+          PassMain::Sub *prepass = nullptr;
+          PassMain::Sub *shading = nullptr;
+          inst_.pipelines.forward.transparent_add(
+              ob_ref.object, float3(0.0f),
+              GPU_material_get_material(material.shading.gpumat), material.shading.gpumat,
+              prepass, shading);
+          geometry_call(inst_.manager->bind_compute_grid(prepass, ob_ref), batch, range);
+          geometry_call(inst_.manager->bind_compute_grid(shading, ob_ref), batch, range);
+        }
+      }
+    }
+  }
+}
+
 void SyncModule::sync_mesh(const ObjectRef &ob_ref)
 {
   if (!inst_.use_surfaces) {
@@ -219,6 +360,11 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
       (inst_.is_viewport() && inst_.v3d->shading.type != OB_RENDER))
   {
     /** Do not render objects with display type lower than solid when in material preview mode. */
+    return;
+  }
+
+  if (ob_ref.object->compute_node_tree) {
+    sync_compute_mesh(ob_ref);
     return;
   }
 
@@ -276,6 +422,10 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
 
 bool SyncModule::sync_sculpt(const ObjectRef &ob_ref)
 {
+  if (ob_ref.object->compute_node_tree) {
+    /* The object graph needs ordinary evaluated mesh batches before material splitting. */
+    return false;
+  }
   if (!inst_.use_surfaces) {
     return false;
   }

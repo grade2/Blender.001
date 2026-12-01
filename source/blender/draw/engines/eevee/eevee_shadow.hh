@@ -350,6 +350,11 @@ class ShadowModule {
                    bool has_transparent_shadows,
                    bool has_time_dependent_shadows,
                    bool has_offset_shadows);
+  void sync_compute_object(const ObjectRef &ob_ref,
+                           ResourceHandleRange resources,
+                           uint geometry_bucket,
+                           bool is_alpha_blend,
+                           bool has_offset_shadows);
   void end_sync();
 
   void set_lights_data();

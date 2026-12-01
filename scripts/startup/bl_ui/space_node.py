@@ -124,6 +124,35 @@ class NODE_HT_header(Header):
                     row.enabled = not snode.pin
                     row.template_ID(lineset, "linestyle", new="scene.freestyle_linestyle_new")
 
+        elif snode.tree_type == 'ComputeNodeTree':
+            NODE_MT_editor_menus.draw_collapsible(context, layout)
+            layout.separator_spacer()
+
+            ob = context.object
+            if snode.pin:
+                layout.template_ID(snode, "node_tree", new="node.new_node_tree")
+            elif ob and ob.type == 'MESH':
+                layout.template_ID(ob, "compute_node_tree", new="node.new_node_tree")
+            else:
+                layout.label(text="Select a Mesh Object", icon='INFO')
+
+        elif snode.tree_type == 'VertexNodeTree':
+            NODE_MT_editor_menus.draw_collapsible(context, layout)
+            layout.separator_spacer()
+
+            ob = context.object
+            if snode.pin:
+                layout.template_ID(snode, "node_tree", new="node.new_node_tree")
+            elif ob and ob.type == 'MESH':
+                row = layout.row()
+                row.ui_units_x = 4
+                row.popover(panel="NODE_PT_material_slots")
+                layout.template_ID(ob, "active_material", new="material.new")
+                if ob.active_material:
+                    layout.template_ID(ob.active_material, "vertex_node_tree", new="node.new_node_tree")
+            else:
+                layout.label(text="Select a Mesh Object", icon='INFO')
+
         elif snode.tree_type == 'TextureNodeTree':
             layout.prop(snode, "texture_type", text="")
 
@@ -331,6 +360,10 @@ class NODE_MT_add(node_add_menu.AddNodeMenu):
             layout.menu_contents("NODE_MT_compositor_node_add_all")
         elif snode.tree_type == 'ShaderNodeTree':
             layout.menu_contents("NODE_MT_shader_node_add_all")
+        elif snode.tree_type == 'ComputeNodeTree':
+            layout.menu_contents("NODE_MT_compute_node_add_all")
+        elif snode.tree_type == 'VertexNodeTree':
+            layout.menu_contents("NODE_MT_vertex_node_add_all")
         elif snode.tree_type == 'TextureNodeTree':
             layout.menu_contents("NODE_MT_texture_node_add_all")
         elif nodeitems_utils.has_node_categories(context):
@@ -361,6 +394,10 @@ class NODE_MT_swap(node_add_menu.SwapNodeMenu):
             layout.menu_contents("NODE_MT_compositor_node_swap_all")
         elif snode.tree_type == 'ShaderNodeTree':
             layout.menu_contents("NODE_MT_shader_node_swap_all")
+        elif snode.tree_type == 'ComputeNodeTree':
+            layout.menu_contents("NODE_MT_compute_node_swap_all")
+        elif snode.tree_type == 'VertexNodeTree':
+            layout.menu_contents("NODE_MT_vertex_node_swap_all")
         elif snode.tree_type == 'TextureNodeTree':
             layout.menu_contents("NODE_MT_texture_node_swap_all")
 
@@ -1243,6 +1280,31 @@ class NODE_AST_compositor(bpy.types.AssetShelf):
         return True
 
 
+class NODE_PT_vertex_stage(Panel):
+    bl_space_type = 'NODE_EDITOR'
+    bl_region_type = 'UI'
+    bl_category = "Node"
+    bl_label = "Vertex Stage"
+
+    @classmethod
+    def poll(cls, context):
+        return context.space_data.tree_type == 'VertexNodeTree'
+
+    def draw(self, context):
+        layout = self.layout
+        layout.label(text="EEVEE Mesh", icon='INFO')
+        layout.label(text="GPU drawing; CPU mesh unchanged")
+        material = context.space_data.id
+        if isinstance(material, bpy.types.Material):
+            layout.prop(material, "max_vertex_displacement", text="Bounds Margin")
+        layout.separator()
+        layout.label(text="Position changes need matching")
+        layout.label(text="normal and tangent outputs")
+        layout.separator()
+        layout.label(text="Animated deformation motion blur")
+        layout.label(text="is unsupported", icon='ERROR')
+
+
 classes = (
     NODE_HT_header,
     NODE_MT_editor_menus,
@@ -1257,6 +1319,7 @@ classes = (
     NODE_MT_view,
     NODE_MT_view_pie,
     NODE_PT_material_slots,
+    NODE_PT_vertex_stage,
     NODE_PT_geometry_node_tool_object_types,
     NODE_PT_geometry_node_tool_mode,
     NODE_PT_geometry_node_tool_options,

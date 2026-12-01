@@ -59,6 +59,11 @@ static bool is_supported_socket_type(const StringRef socket_type)
   if (!node_is_static_socket_type(*typeinfo)) {
     return true;
   }
+  /* Opaque built-in resource sockets have no numeric base or default value, but provide
+   * their own interface RNA and retain their exact type through group declarations. */
+  if (typeinfo->type == SOCK_CUSTOM && typeinfo->ext_interface.srna != nullptr) {
+    return true;
+  }
   /* Static socket types must have a valid base type.
    * Built-in sockets can have multiple registered RNA types for the base type, e.g.
    * `NodeSocketFloatUnsigned`, `NodeSocketFloatFactor`. */

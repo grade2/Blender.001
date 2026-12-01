@@ -732,6 +732,8 @@ set(GLSL_SRC
   shaders/material/gpu_shader_material_vector_displacement.bsl.hh
   shaders/material/gpu_shader_material_vector_math.bsl.hh
   shaders/material/gpu_shader_material_vector_rotate.bsl.hh
+  shaders/material/gpu_shader_material_vertex.bsl.hh
+  shaders/material/gpu_shader_material_grid.bsl.hh
   shaders/material/gpu_shader_material_vertex_color.bsl.hh
   shaders/material/gpu_shader_material_volume_absorption.bsl.hh
   shaders/material/gpu_shader_material_volume_coefficients.bsl.hh

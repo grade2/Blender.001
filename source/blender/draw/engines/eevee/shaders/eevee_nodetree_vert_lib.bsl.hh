@@ -24,6 +24,20 @@ float3 nodetree_displacement(KernelGlobals & /*kg*/, ShadingData & /*sd*/)
   return float3(0.0f);
 }
 
+/* Programmable mesh vertex graph and selected UV tangent accessors. */
+float4x4 nodetree_vertex(KernelGlobals & /*kg*/, ShadingData &sd)
+{
+  return float4x4(float4(sd.vertex_position, 1.0f),
+                  float4(sd.vertex_normal, 0.0f),
+                  sd.vertex_tangent,
+                  float4(0.0f));
+}
+float4 vertex_tangent_load()
+{
+  return float4(0.0f, 0.0f, 0.0f, 1.0f);
+}
+void vertex_tangent_store(float4 /*tangent*/) {}
+
 /* Material graph connected to the surface output. */
 Closure nodetree_surface(KernelGlobals & /*kg*/, ShadingData & /*sd*/, float /*closure_rand*/)
 {

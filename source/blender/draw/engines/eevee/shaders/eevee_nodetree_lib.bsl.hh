@@ -34,6 +34,36 @@
 
 namespace eevee {
 
+struct ComputeGridRead {
+  [[storage(12, read)]] const float4 (&compute_grid_state)[];
+  struct Metadata { uint4 dimensions; float4 spacing; };
+  [[storage(13, read)]] const Metadata (&compute_grid_metadata)[];
+
+  float4 load(int2 cell) const
+  {
+    int2 size = int2(compute_grid_metadata[0].dimensions.xy);
+    cell = clamp(cell, int2(0), size - int2(1));
+    return compute_grid_state[cell.y * size.x + cell.x];
+  }
+  void sample_grid(float3 uv, float4 &value, float3 &gradient, float &valid) const
+  {
+    value = float4(0.0f); gradient = float3(0.0f); valid = 0.0f;
+    uint4 dimensions = compute_grid_metadata[0].dimensions;
+    if (dimensions.z == 0u || dimensions.x < 2u || dimensions.y < 2u ||
+        any(isnan(uv)) || any(isinf(uv)) || any(lessThan(uv.xy, float2(0.0f))) ||
+        any(greaterThan(uv.xy, float2(1.0f)))) { return; }
+    float2 position = uv.xy * float2(dimensions.xy - uint2(1u));
+    int2 cell = int2(floor(position));
+    float2 f = fract(position);
+    value = mix(mix(load(cell), load(cell + int2(1, 0)), f.x),
+                mix(load(cell + int2(0, 1)), load(cell + int2(1, 1)), f.x), f.y);
+    float spacing = compute_grid_metadata[0].spacing.x;
+    gradient = float3((load(cell + int2(1, 0)).x - load(cell - int2(1, 0)).x) / (2.0f * spacing),
+                       (load(cell + int2(0, 1)).x - load(cell - int2(0, 1)).x) / (2.0f * spacing), 0.0f);
+    valid = 1.0f;
+  }
+};
+
 /* Resource for the raycast node implementation using screen space raytracing. */
 struct Raycast {
   [[sampler(PREPASS_NORMAL_TEX_SLOT)]] sampler2D prepass_normal_tx;
@@ -54,6 +84,11 @@ struct LightAccumulation {
 };
 
 struct ShadingData {
+  /** Object-space inputs for the programmable mesh vertex stage. */
+  packed_float3 vertex_position;
+  packed_float3 vertex_normal;
+  float4 vertex_tangent;
+
   /** Fragment coordinate. */
   float4 frag_co;
   /** World position. */
@@ -139,6 +174,8 @@ struct ShadingData {
 };
 
 struct KernelGlobals {
+  [[resource_table]] [[condition(use_compute_grid)]] eevee::ComputeGridRead grid;
+
   [[resource_table]] NodeTreeRes nt;
 
   [[resource_table]] draw::View view;
@@ -174,6 +211,12 @@ struct KernelGlobals {
 
   [[resource_table]] [[condition(use_lighting_nodes)]] eevee::LightRenderData lrd;
   [[resource_table]] [[condition(use_lighting_nodes)]] eevee::ShadowRenderData srd;
+
+  void grid_sample(float3 uv, float4 &value, float3 &gradient, float &valid)
+  {
+    value = float4(0.0f); gradient = float3(0.0f); valid = 0.0f;
+    if (pipe.use_compute_grid) [[static_branch]] { grid.sample_grid(uv, value, gradient, valid); }
+  }
 
   uint resource_id_get(const ShadingData &sd)
   {

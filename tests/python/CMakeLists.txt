@@ -317,6 +317,57 @@ if(WITH_GPU_BACKEND_TESTS)
 endif()
 
 add_blender_test(
+  script_compute_nodes
+  --python ${CMAKE_CURRENT_LIST_DIR}/compute_nodes.py
+)
+
+add_blender_test(
+  script_vertex_nodes
+  --python ${CMAKE_CURRENT_LIST_DIR}/vertex_nodes.py
+)
+
+if(WITH_GPU_BACKEND_TESTS AND WITH_OPENEXR)
+  if(WITH_OPENGL_BACKEND)
+    add_blender_test(
+      script_vertex_nodes_render_opengl
+      --python ${CMAKE_CURRENT_LIST_DIR}/vertex_nodes_render.py
+      --gpu-backend opengl
+    )
+    add_blender_test(
+      script_vertex_nodes_passes_opengl
+      --python ${CMAKE_CURRENT_LIST_DIR}/vertex_nodes_passes.py
+      --gpu-backend opengl
+    )
+  endif()
+
+  if(WITH_METAL_BACKEND)
+    add_blender_test(
+      script_vertex_nodes_render_metal
+      --python ${CMAKE_CURRENT_LIST_DIR}/vertex_nodes_render.py
+      --gpu-backend metal
+    )
+    add_blender_test(
+      script_vertex_nodes_passes_metal
+      --python ${CMAKE_CURRENT_LIST_DIR}/vertex_nodes_passes.py
+      --gpu-backend metal
+    )
+  endif()
+
+  if(WITH_VULKAN_BACKEND)
+    add_blender_test(
+      script_vertex_nodes_render_vulkan
+      --python ${CMAKE_CURRENT_LIST_DIR}/vertex_nodes_render.py
+      --gpu-backend vulkan
+    )
+    add_blender_test(
+      script_vertex_nodes_passes_vulkan
+      --python ${CMAKE_CURRENT_LIST_DIR}/vertex_nodes_passes.py
+      --gpu-backend vulkan
+    )
+  endif()
+endif()
+
+add_blender_test(
   script_pyapi_bpy_app_tempdir
   --python ${CMAKE_CURRENT_LIST_DIR}/bl_pyapi_bpy_app_tempdir.py
 )

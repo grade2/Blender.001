@@ -19,6 +19,7 @@ struct PipelineConstants {
   [[compilation_constant]] bool use_ambient_occlusion;
   [[compilation_constant]] bool use_velocity;
   [[compilation_constant]] bool use_transparency;
+  [[compilation_constant]] bool use_compute_grid;
   [[compilation_constant]] bool use_clip_plane;
   [[compilation_constant]] bool use_diffuse;
   [[compilation_constant]] bool use_translucent;

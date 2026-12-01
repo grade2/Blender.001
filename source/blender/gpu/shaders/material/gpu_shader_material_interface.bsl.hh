@@ -64,6 +64,11 @@ struct ObjectInfos {
 };
 
 struct ShadingData {
+  /** Object-space programmable vertex inputs. */
+  packed_float3 vertex_position;
+  packed_float3 vertex_normal;
+  float4 vertex_tangent;
+
   /** Fragment coordinate. */
   float4 frag_co;
   /** World position. */
@@ -102,6 +107,10 @@ struct ShadingData {
 
 /* Should eventually carry the needed resource tables. */
 struct KernelGlobals {
+  void grid_sample(float3 /*uv*/, float4 &value, float3 &gradient, float &valid)
+  {
+    value = float4(0.0f); gradient = float3(0.0f); valid = 0.0f;
+  }
   /* Add dummy push constant to tag struct as resource table.. */
   [[push_constant]] int dummy_;
 

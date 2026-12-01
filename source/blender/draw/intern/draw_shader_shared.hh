@@ -531,7 +531,7 @@ struct [[host_shared]] ObjectBounds {
  * For safe `IsectBox` generation check `drw_bounds_are_valid`. */
 inline bool drw_bounds_corners_are_valid(ObjectBounds bounds)
 {
-  return bounds.bounding_sphere.w != -1.0f;
+  return bounds.bounding_sphere.w != -1.0f && bounds.bounding_sphere.w != -3.0f;
 }
 
 /* Return true if bounds are ready for culling.
