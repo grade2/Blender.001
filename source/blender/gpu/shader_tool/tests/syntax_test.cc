@@ -229,7 +229,7 @@ TEST(shader_tool, Reference)
     string input = R"(
 int b[1]; const int i = 0; auto &a = b[i]; a = 0;)";
     string expect = R"(
-int b[1]; const int i = 0;                 b[i]= 0;)";
+int b[1]; const int i = 0;                 b[i] = 0;)";
     auto [output, _, error] = process_test_local(input, Language::BSL);
     EXPECT_EQ(output, expect);
     EXPECT_EQ(error, "");
@@ -370,6 +370,32 @@ void f(const A  srt)
 )";
     auto [output, _, error] = process_test_string(input, Language::BSL);
     EXPECT_EQ(output, expect);
+    EXPECT_EQ(error, "");
+  }
+  {
+    string input = R"(
+struct A { [[storage(0, read)]] const float3 *(&nor)[]; };
+
+void f(const A &srt)
+{
+  int i = 0;
+  const float3 *&r = srt.nor[i];
+}
+)";
+    auto [output, _, error] = process_test_string(input, Language::BSL);
+    EXPECT_EQ(error, "Reference cannot bind to expression of non-const subscript index");
+  }
+  {
+    string input = R"(
+struct A { [[storage(0, read)]] const float3 *(&nor)[]; };
+
+void f(const A &srt)
+{
+  const float3 *&r = *srt.nor;
+  const float3 &v = **srt.nor;
+}
+)";
+    auto [output, _, error] = process_test_string(input, Language::BSL);
     EXPECT_EQ(error, "");
   }
   {
@@ -755,6 +781,20 @@ struct A {
 struct A {
   int a;
   int f(A a){
+    return *(this);
+  }
+};
+)";
+    auto [output, _, error] = process_test_string(input, Language::BSL);
+    EXPECT_EQ(error, "");
+    /* Dereferencing `this` is a noop, not a buffer device address access. */
+    EXPECT_EQ(output.find(")[0]"), string::npos);
+  }
+  {
+    string input = R"(
+struct A {
+  int a;
+  int f(A a){
     return (*this)->a;
   }
 };
@@ -773,6 +813,59 @@ struct A {
 )";
     auto [output, _, error] = process_test_string(input, Language::BSL);
     EXPECT_EQ(error, "Indirection requires pointer operand ('A' invalid)");
+  }
+}
+
+TEST(shader_tool, Decltype)
+{
+  {
+    string input = R"(
+struct A {
+  float2 i;
+};
+
+int f(decltype(1 + 2.0) i, A j)
+{
+  using F = decltype(j);
+  decltype(1 + 2.0f) a = 2;
+  decltype(f(i, j)) b = 2;
+  decltype(A::i) c;
+  F d = j;
+  return 0;
+}
+)";
+    string expect = R"(
+struct A {
+  float2 i;
+};
+#line 2
+A A_ctor_() {A r;r.i=float2(0);return r;}
+#line 6
+int f(float i, A j)
+{
+
+  float a = 2;
+  int b = 2;
+  float2 c;
+  A d = j;
+  return 0;
+}
+)";
+    auto [output, _, error] = process_test_string(input, Language::BSL);
+    EXPECT_EQ(output, expect);
+    EXPECT_EQ(error, "");
+  }
+  {
+    string input = R"(
+int f(int i)
+{
+  auto c = decltype(i)(0);
+}
+)";
+    auto [output, _, error] = process_test_string(input, Language::BSL);
+    EXPECT_EQ(error,
+              "'decltype' is not supported inside expression, use 'using' to create an alias "
+              "instead");
   }
 }
 

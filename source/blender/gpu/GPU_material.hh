@@ -107,6 +107,10 @@ enum eGPUMaterialFlag {
   GPU_MATFLAG_SCENE_TIME = (1 << 25),
   GPU_MATFLAG_COMPUTE_GRID = (1 << 26),
 
+  /* Signals that diffuse closures might have a non-zero roughness, which require extra space in
+     GBuffer to store the roughness. */
+  GPU_MATFLAG_DIFFUSE_ROUGHNESS = (1 << 26),
+
   /* Tells the render engine the material was just compiled or updated. */
   GPU_MATFLAG_UPDATED = (1 << 29),
 };
@@ -720,7 +724,7 @@ char *GPU_material_split_sub_function(GPUMaterial *material,
 void GPU_material_flag_set(GPUMaterial *mat, eGPUMaterialFlag flag);
 eGPUMaterialFlag GPU_material_flag(const GPUMaterial *mat);
 
-GHash *GPU_uniform_attr_list_hash_new(const char *info);
+[[nodiscard]] GHash *GPU_uniform_attr_list_hash_new(const char *info) ATTR_MALLOC;
 void GPU_uniform_attr_list_copy(GPUUniformAttrList *dest, const GPUUniformAttrList *src);
 void GPU_uniform_attr_list_free(GPUUniformAttrList *set);
 
