@@ -14,6 +14,7 @@
 namespace blender {
 
 namespace compositor {
+class FrameBufferStore;
 class RenderContext;
 enum class SideEffectOutputTypes : uint8_t;
 }  // namespace compositor
@@ -46,12 +47,19 @@ class CompositorInputData {
   /* Identifies if the compositor is executing due to the user making a modification or if it is
    * executing due to playback or rendering. */
   const bool triggered_by_user = false;
+  compositor::FrameBufferStore *frame_buffer_store = nullptr;
+  uint64_t frame_buffer_identity = 0;
+  uint64_t frame_buffer_durable_identity = 0;
 };
 
 }  // namespace render
 
 /* Execute compositor. */
 void RE_compositor_execute(render::CompositorInputData input_data);
+
+/* Finish or clear animation history with the compositor GPU context enabled. */
+bool RE_compositor_finish_frame(Render &render, compositor::FrameBufferStore &store, bool commit);
+void RE_compositor_clear_frame_history(Render &render, compositor::FrameBufferStore &store);
 
 /* Free compositor caches. */
 void RE_compositor_free(Render &render);

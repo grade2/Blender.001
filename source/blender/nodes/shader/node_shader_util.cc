@@ -22,9 +22,7 @@
 
 #include "node_shader_util.hh"
 
-#include "NOD_compute.hh"
 #include "NOD_socket_search_link.hh"
-#include "NOD_vertex.hh"
 
 #include "RE_engine.h"
 
@@ -32,16 +30,10 @@
 
 namespace blender {
 
-bool sh_node_poll_default(const bke::bNodeType *ntype,
+bool sh_node_poll_default(const bke::bNodeType * /*ntype*/,
                           const bNodeTree *ntree,
                           const char **r_disabled_hint)
 {
-  if (ntree->type == NTREE_COMPUTE) {
-    return compute_node_type_supported(*ntype);
-  }
-  if (ntree->type == NTREE_VERTEX) {
-    return vertex_node_type_supported(*ntype);
-  }
   if (!STREQ(ntree->idname, "ShaderNodeTree")) {
     *r_disabled_hint = RPT_("Not a shader node tree");
     return false;
@@ -49,16 +41,10 @@ bool sh_node_poll_default(const bke::bNodeType *ntype,
   return true;
 }
 
-static bool sh_geo_poll_default(const bke::bNodeType *ntype,
+static bool sh_geo_poll_default(const bke::bNodeType * /*ntype*/,
                                 const bNodeTree *ntree,
                                 const char **r_disabled_hint)
 {
-  if (ntree->type == NTREE_COMPUTE) {
-    return compute_node_type_supported(*ntype);
-  }
-  if (ntree->type == NTREE_VERTEX) {
-    return vertex_node_type_supported(*ntype);
-  }
   if (!STR_ELEM(ntree->idname, "ShaderNodeTree", "GeometryNodeTree")) {
     *r_disabled_hint = RPT_("Not a shader or geometry node tree");
     return false;
@@ -66,16 +52,10 @@ static bool sh_geo_poll_default(const bke::bNodeType *ntype,
   return true;
 }
 
-static bool common_poll_default(const bke::bNodeType *ntype,
+static bool common_poll_default(const bke::bNodeType * /*ntype*/,
                                 const bNodeTree *ntree,
                                 const char **r_disabled_hint)
 {
-  if (ntree->type == NTREE_COMPUTE) {
-    return compute_node_type_supported(*ntype);
-  }
-  if (ntree->type == NTREE_VERTEX) {
-    return vertex_node_type_supported(*ntype);
-  }
   if (!STR_ELEM(ntree->idname, "ShaderNodeTree", "GeometryNodeTree", "CompositorNodeTree")) {
     *r_disabled_hint = RPT_("Not a shader, geometry, or compositor node tree");
     return false;
@@ -530,8 +510,7 @@ bNode *node_get_active_paint_canvas(bNodeTree &ntree)
 void ntreeExecGPUNodes(bNodeTreeExec *exec,
                        GPUMaterial *mat,
                        bNode *output_node,
-                       const int *depth_level,
-                       bool *r_execution_failed)
+                       const int *depth_level)
 {
   bNodeExec *nodeexec;
   bNode *node;
@@ -572,12 +551,6 @@ void ntreeExecGPUNodes(bNodeTreeExec *exec,
         if (node->typeinfo->gpu_fn(mat, node, &nodeexec->data, gpuin, gpuout)) {
           data_from_gpu_stack_list(&node->outputs, nsout, gpuout);
         }
-        else if (r_execution_failed) {
-          *r_execution_failed = true;
-        }
-      }
-      else if (r_execution_failed) {
-        *r_execution_failed = true;
       }
     }
   }

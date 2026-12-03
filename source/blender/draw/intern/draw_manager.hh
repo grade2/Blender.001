@@ -22,8 +22,6 @@
 
 #include "IMB_imbuf.hh"
 
-#include "draw_compute.hh"
-#include "draw_compute_grid.hh"
 #include "draw_handle.hh"
 #include "draw_resource.hh"
 #include "draw_view.hh"
@@ -44,7 +42,6 @@ namespace draw {
 
 namespace detail {
 template<typename T> class Pass;
-template<typename T> class PassBase;
 }  // namespace detail
 
 namespace command {
@@ -79,54 +76,6 @@ class Manager {
     /** Indexed by resource id. */
     Span<ObjectInfos> infos;
   };
-
-  struct ComputeGeometryResources {
-    Object *object = nullptr;
-    uint geometry_id = 0;
-    ResourceHandleRange positive;
-    ResourceHandleRange negative;
-    ObjectBounds local_bounds;
-    float inflate_bounds = 0.0f;
-  };
-
-  struct ComputeObjectResources {
-    nodes::compute::Program program;
-    Vector<compute::Instance> seeds;
-    Vector<ComputeGeometryResources> geometries;
-    compute::Runtime runtime;
-    compute::Runtime::Context context;
-    uint capacity = 0;
-    float shadow_normal_offset = 0.0f;
-  };
-
-  /** Reserve finite ranges during sync. GPU evaluation/scatter happens before resource finalize.
-   * The source handle supplies object attributes; no generated counts are read back. */
-  ComputeObjectResources *compute_resource_handle(const ObjectRef &ref,
-                                                   nodes::compute::Program program,
-                                                   ResourceHandleRange source,
-                                                   float inflate_bounds,
-                                                   const compute::Runtime::Context &context,
-                                                   std::string &error);
-
-  struct GridBinding {
-    compute::GridRuntime runtime;
-    gpu::StorageBuf *state = nullptr;
-    gpu::StorageBuf *status = nullptr;
-    gpu::StorageBuf *metadata = nullptr;
-    uint64_t fingerprint = 0;
-    float last_frame = 0.0f;
-    float pending_seconds = 0.0f;
-    bool used = false;
-    bool initialized = false;
-    bool reset_requested = false;
-    ~GridBinding();
-  };
-  bool register_compute_grid(const ObjectRef &ref,
-                             const nodes::compute::CompileGridResult &compiled,
-                             float frame,
-                             std::string &error);
-  detail::PassBase<command::DrawMultiBuf> *bind_compute_grid(
-      detail::PassBase<command::DrawMultiBuf> *pass, const ObjectRef &ref);
 
   struct DeferredTexture {
     /* Input to load textures from. */
@@ -176,20 +125,6 @@ class Manager {
    * so it must be at a stable memory location.
    */
   Vector<std::unique_ptr<DeferredTexture>> deferred_textures_;
-  Vector<std::unique_ptr<ComputeObjectResources>> compute_objects_;
-  Map<ObjectKey, std::unique_ptr<GridBinding>> compute_grids_;
-  void compute_grids_finalize();
-  gpu::Shader *compute_resources_shader_ = nullptr;
-  gpu::Shader *compute_disabled_visibility_shader_ = nullptr;
-  void compute_resources_finalize();
-  Vector<uint> transparent_resources_;
-  bool has_compute_transparency_ = false;
-  gpu::Shader *transparent_sort_shader_ = nullptr;
-  gpu::Shader *transparent_mask_shader_ = nullptr;
-  StorageArrayBuffer<uint, 4> transparent_ids_buf_;
-  StorageArrayBuffer<uint, 4, true> transparent_rank_buf_;
-  VisibilityBuf transparent_visibility_buf_;
-
 
   /** Number of sync done by managers. Used for fingerprint. */
   static std::atomic<uint32_t> global_sync_counter_;
@@ -205,11 +140,6 @@ class Manager {
   Object *object_active = nullptr;
 
  public:
-  static constexpr uint compute_transparency_capacity = 4096;
-  void register_transparent_resources(ResourceHandleRange range, bool computed = false);
-  bool transparent_resource_budget_valid() const;
-  void submit_transparent(PassSortable &pass, View &view);
-
   Manager() {};
   ~Manager();
 

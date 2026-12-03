@@ -790,34 +790,6 @@ void ShadowModule::sync_object(const ObjectHandle &ob_handle,
   }
 }
 
-void ShadowModule::sync_compute_object(const ObjectRef &ob_ref,
-                                        ResourceHandleRange resources,
-                                        uint geometry_bucket,
-                                        bool is_alpha_blend,
-                                        bool has_offset_shadows)
-{
-  if ((is_alpha_blend && !inst_.is_baking()) || has_offset_shadows) {
-    tilemap_usage_transparent_ps_->draw(box_batch_.get(), resources);
-  }
-  if (ob_ref.object->visibility_flag & OB_HIDE_SHADOW) {
-    return;
-  }
-  /* Slot identity is CPU-stable even when the GPU count or stable-instance ordering changes.
-   * Updating both old/new ranges each sync handles deletion, movement and LOD/sign migration. */
-  for (uint slot = 0; slot < resources.id_range().size(); slot++) {
-    ObjectRef keyed_ref(ob_ref, 0x10000000u + geometry_bucket * 65536u + slot);
-    ShadowObject &shadow_ob = objects_.lookup_or_add_default(ObjectKey(keyed_ref, 0));
-    shadow_ob.used = true;
-    if (shadow_ob.resource_handle.is_valid()) {
-      past_casters_updated_.append(shadow_ob.resource_handle.raw());
-    }
-    ResourceHandle resource = resources.sub_handle(slot);
-    curr_casters_updated_.append(resource.raw());
-    curr_casters_.append(resource.raw());
-    shadow_ob.resource_handle = resource;
-  }
-}
-
 void ShadowModule::end_sync()
 {
   /* Delete unused shadows first to release tile-maps that could be reused for new lights. */

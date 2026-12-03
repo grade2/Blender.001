@@ -1899,26 +1899,6 @@ static void rna_def_node_socket_interface_image(BlenderRNA *brna, const char *id
   rna_def_node_tree_interface_socket_builtin(srna);
 }
 
-static void rna_def_node_socket_compute_resource(BlenderRNA *brna,
-                                                 const char *identifier,
-                                                 const char *label)
-{
-  StructRNA *srna = RNA_def_struct(brna, identifier, "NodeSocketStandard");
-  RNA_def_struct_ui_text(srna, label, "Opaque GPU compute resource");
-  RNA_def_struct_ui_icon(srna, ICON_NODE_SOCKET_GEOMETRY);
-  RNA_def_struct_sdna(srna, "bNodeSocket");
-}
-
-static void rna_def_node_socket_interface_compute_resource(BlenderRNA *brna,
-                                                           const char *identifier,
-                                                           const char *label)
-{
-  StructRNA *srna = RNA_def_struct(brna, identifier, "NodeTreeInterfaceSocket");
-  RNA_def_struct_ui_text(srna, label, "Opaque GPU compute resource interface");
-  RNA_def_struct_sdna(srna, "bNodeTreeInterfaceSocket");
-  rna_def_node_tree_interface_socket_builtin(srna);
-}
-
 static void rna_def_node_socket_geometry(BlenderRNA *brna, const char *identifier)
 {
   StructRNA *srna;
@@ -2666,21 +2646,11 @@ static void rna_def_node_socket_subtypes(BlenderRNA *brna)
     }
   }
 
-  rna_def_node_socket_compute_resource(brna, "NodeSocketComputeInstances", "Compute Instances");
-  rna_def_node_socket_compute_resource(brna, "NodeSocketComputeBuffer", "Compute Buffer");
-  rna_def_node_socket_compute_resource(brna, "NodeSocketComputeGeometry", "Compute Geometry Source");
   rna_def_node_socket_virtual(brna, "NodeSocketVirtual");
 }
 
 void rna_def_node_socket_interface_subtypes(BlenderRNA *brna)
 {
-  rna_def_node_socket_interface_compute_resource(
-      brna, "NodeTreeInterfaceSocketComputeInstances", "Compute Instances Interface");
-  rna_def_node_socket_interface_compute_resource(
-      brna, "NodeTreeInterfaceSocketComputeBuffer", "Compute Buffer Interface");
-  rna_def_node_socket_interface_compute_resource(
-      brna, "NodeTreeInterfaceSocketComputeGeometry", "Compute Geometry Source Interface");
-
   /* NOTE: interface items are defined outside this file.
    * The subtypes must be defined after the base type, so this function
    * is called from the interface rna file to ensure correct order. */

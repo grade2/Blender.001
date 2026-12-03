@@ -823,7 +823,6 @@ void DepsgraphNodeBuilder::build_object(int base_index,
   }
   /* Object data. */
   build_object_data(object);
-  build_nodetree(object->compute_node_tree);
   /* Parameters, used by both drivers/animation and also to inform dependency
    * from object's data. */
   build_parameters(&object->id);
@@ -2178,9 +2177,8 @@ void DepsgraphNodeBuilder::build_material(Material *material)
   /* Material animation. */
   build_animdata(&material->id);
   build_parameters(&material->id);
-  /* Material's node trees. */
+  /* Material's nodetree. */
   build_nodetree(material->nodetree);
-  build_nodetree(material->vertex_node_tree);
 }
 
 void DepsgraphNodeBuilder::build_materials(Material **materials, int num_materials)

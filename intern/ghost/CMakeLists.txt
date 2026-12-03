@@ -97,6 +97,10 @@ if(WITH_VULKAN_BACKEND)
     PRIVATE bf::extern::volk
   )
 
+  if(WITH_NVIDIA_NGX)
+    list(APPEND SRC GHOST_NGX.hh)
+    list(APPEND LIB PRIVATE bf::dependencies::optional::nvidia_ngx)
+  endif()
   add_definitions(-DWITH_VULKAN_BACKEND)
 endif()
 

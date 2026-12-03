@@ -86,6 +86,7 @@
 #include "gpu_shader_material_hash_value.bsl.hh"               /* IWYU pragma: export */
 #include "gpu_shader_material_holdout.bsl.hh"                  /* IWYU pragma: export */
 #include "gpu_shader_material_hue_sat_val.bsl.hh"              /* IWYU pragma: export */
+#include "gpu_shader_material_ibl.bsl.hh"                      /* IWYU pragma: export */
 #include "gpu_shader_material_implicit_defaults.bsl.hh"        /* IWYU pragma: export */
 #include "gpu_shader_material_integer_math.bsl.hh"             /* IWYU pragma: export */
 #include "gpu_shader_material_invert.bsl.hh"                   /* IWYU pragma: export */

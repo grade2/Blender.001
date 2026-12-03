@@ -116,24 +116,12 @@ set(SRC
   intern/value_elem.cc
   intern/volume_grid_function_eval.cc
   intern/warning.cc
-  compute/node_compute_tree.cc
-  compute/node_compute_nodes.cc
-  compute/node_compute_values.cc
-  compute/node_compute_matrices.cc
-  compute/node_compute_compile.cc
-  compute/node_compute_grid.cc
-  compute/node_compute_attribute.cc
-  vertex/node_vertex_nodes.cc
-  vertex/node_vertex_tree.cc
 
   NOD_bundle_type.hh
   NOD_bundle_type_fwd.hh
   NOD_caller_ui.hh
   NOD_common.hh
   NOD_composite.hh
-  NOD_compute.hh
-  NOD_compute_types.hh
-  NOD_compute_grid.hh
   NOD_compositor_gizmos.hh
   NOD_compositor_nodes_caller_ui.hh
   NOD_compositor_nodes_srna.hh
@@ -195,7 +183,6 @@ set(SRC
   NOD_trace_values.hh
   NOD_value_elem.hh
   NOD_value_elem_eval.hh
-  NOD_vertex.hh
   NOD_warning.hh
   intern/list_function_eval.hh
   intern/node_common.h
@@ -249,8 +236,6 @@ if(WITH_GTESTS)
   set(TEST_INC
   )
   set(TEST_SRC
-    compute/node_compute_compile_test.cc
-    compute/node_compute_grid_test.cc
     intern/geometry_nodes_bundle_tests.cc
     intern/node_iterator_tests.cc
     intern/node_structure_type_inferencing_tests.cc

@@ -841,13 +841,6 @@ void DepsgraphRelationBuilder::build_object(Object *object)
 
   /* Object data. */
   build_object_data(object);
-  if (object->compute_node_tree != nullptr) {
-    build_nodetree(object->compute_node_tree);
-    OperationKey compute_tree_key(
-        &object->compute_node_tree->id, NodeType::NTREE_OUTPUT, OperationCode::NTREE_OUTPUT);
-    OperationKey shading_key(&object->id, NodeType::SHADING, OperationCode::SHADING);
-    add_relation(compute_tree_key, shading_key, "Object's Compute NTree");
-  }
 
   /* Particle systems. */
   if (object->particlesystem.first() != nullptr) {
@@ -3143,33 +3136,6 @@ void DepsgraphRelationBuilder::build_nodetree(bNodeTree *ntree)
       build_nodetree_socket(&socket);
     }
 
-    if (ntree->type == NTREE_COMPUTE && bnode->is_type("ComputeNodeLODSource"_ustr)) {
-      for (bNodeSocket &socket : bnode->inputs) {
-        if (socket.type != SOCK_OBJECT) continue;
-        Object *source = socket.default_value_typed<bNodeSocketValueObject>()->value;
-        if (source == nullptr) continue;
-        build_object(source);
-        if (object_have_geometry_component(source)) {
-          ComponentKey geometry(&source->id, NodeType::GEOMETRY);
-          add_relation(geometry, ntree_output_key, "LOD Source Geometry -> Compute");
-        }
-      }
-    }
-
-    if (ntree->type == NTREE_COMPUTE &&
-        ELEM(StringRef(bnode->idname), "ComputeNodeTime", "ComputeNodeCamera"))
-    {
-      TimeSourceKey time_src_key;
-      add_relation(time_src_key, ntree_output_key, "TimeSrc -> Compute context");
-      if (bnode->is_type("ComputeNodeCamera"_ustr) && scene_->camera != nullptr) {
-        build_object(scene_->camera);
-        ComponentKey camera_transform(&scene_->camera->id, NodeType::TRANSFORM);
-        add_relation(camera_transform, ntree_output_key, "Camera Transform -> Compute context");
-        ComponentKey camera_parameters(scene_->camera->data, NodeType::PARAMETERS);
-        add_relation(camera_parameters, ntree_output_key, "Camera Parameters -> Compute context");
-      }
-    }
-
     if (ntree->type == NTREE_SHADER && bnode->is_type("ShaderNodeAttribute"_ustr)) {
       NodeShaderAttribute *attr = static_cast<NodeShaderAttribute *>(bnode->storage);
       if (attr->type == SHD_ATTRIBUTE_VIEW_LAYER && STREQ(attr->name, "frame_current")) {
@@ -3317,12 +3283,6 @@ void DepsgraphRelationBuilder::build_material(Material *material, ID *owner)
         &material->nodetree->id, NodeType::NTREE_OUTPUT, OperationCode::NTREE_OUTPUT);
     add_relation(ntree_key, material_key, "Material's NTree");
     build_nested_nodetree(&material->id, material->nodetree);
-  }
-  if (material->vertex_node_tree != nullptr) {
-    build_nodetree(material->vertex_node_tree);
-    OperationKey vertex_tree_key(
-        &material->vertex_node_tree->id, NodeType::NTREE_OUTPUT, OperationCode::NTREE_OUTPUT);
-    add_relation(vertex_tree_key, material_key, "Material's Vertex NTree");
   }
 }
 

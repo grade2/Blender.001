@@ -722,6 +722,12 @@ class RENDER_PT_eevee_sampling_viewport(RenderButtonsPanel, Panel):
         col.prop(props, "use_taa_reprojection", text="Temporal Reprojection")
         col.prop(props, "use_shadow_jitter_viewport", text="Jittered Shadows")
 
+        col = layout.column(align=True)
+        col.prop(props, "use_dlss_viewport")
+        row = col.row()
+        row.active = props.use_dlss_viewport
+        row.prop(props, "dlss_viewport_quality")
+
         # Add SSS sample count here.
 
 
@@ -745,6 +751,12 @@ class RENDER_PT_eevee_sampling_render(RenderButtonsPanel, Panel):
         col = layout.column(align=True)
         col.prop(props, "taa_render_samples", text="Samples")
         col.prop(props, "time_limit")
+
+        col = layout.column(align=True)
+        col.prop(props, "use_dlss_render")
+        row = col.row()
+        row.active = props.use_dlss_render
+        row.prop(props, "dlss_render_quality")
 
         # Add SSS sample count here.
 

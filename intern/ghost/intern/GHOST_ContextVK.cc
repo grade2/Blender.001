@@ -32,6 +32,10 @@
 #include "GHOST_ContextVK.hh"
 #include "GHOST_Types.hh"
 
+#ifdef WITH_NVIDIA_NGX
+#  include "GHOST_NGX.hh"
+#endif
+
 #include "vulkan/vk_ghost_api.hh"
 
 #if !defined(_WIN32) or defined(_M_ARM64)
@@ -182,6 +186,35 @@ struct GHOST_ExtensionsVK {
     }
     return !failure;
   }
+
+#ifdef WITH_NVIDIA_NGX
+  bool enable_ngx_requirements(NVSDK_NGX_Result result,
+                               uint32_t count,
+                               const VkExtensionProperties *requirements)
+  {
+    if (NVSDK_NGX_FAILED(result) || (count != 0 && requirements == nullptr)) {
+      CLOG_TRACE(&LOG, "NGX Vulkan extension discovery failed: 0x%x", unsigned(result));
+      return false;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+      if (!is_supported(requirements[i].extensionName)) {
+        CLOG_TRACE(&LOG, "NGX Vulkan extension not available: %s", requirements[i].extensionName);
+        return false;
+      }
+    }
+    for (const VkExtensionProperties &extension : extensions) {
+      for (uint32_t i = 0; i < count; i++) {
+        if (STREQ(extension.extensionName, requirements[i].extensionName) &&
+            !is_enabled(extension.extensionName))
+        {
+          /* Names belong to this extension list, not the SDK query's storage. */
+          enable(extension.extensionName, true);
+        }
+      }
+    }
+    return true;
+  }
+#endif
 
   bool is_enabled(const char *extension_name) const
   {
@@ -350,6 +383,11 @@ struct GHOST_InstanceVK {
   GHOST_ExtensionsVK extensions;
 
   std::optional<GHOST_DeviceVK> device;
+
+#ifdef WITH_NVIDIA_NGX
+  bool ngx_instance_extensions_enabled = false;
+  bool ngx_dlss_extensions_enabled = false;
+#endif
 
   GHOST_InstanceVK()
   {
@@ -563,6 +601,22 @@ struct GHOST_InstanceVK {
 
     device.extensions.enable(required_device_extensions);
     device.extensions.enable(optional_device_extensions, true);
+
+#ifdef WITH_NVIDIA_NGX
+    blender::gpu::NGXDataPath ngx_data_path;
+    if (ngx_instance_extensions_enabled &&
+        device.device_driver_properties.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
+        blender::gpu::ngx_data_path_get(ngx_data_path))
+    {
+      const auto info = blender::gpu::ngx_dlss_discovery_info(ngx_data_path.data());
+      uint32_t count = 0;
+      VkExtensionProperties *requirements = nullptr;
+      const NVSDK_NGX_Result result = NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements(
+          vk_instance, vk_physical_device, &info, &count, &requirements);
+      ngx_dlss_extensions_enabled = device.extensions.enable_ngx_requirements(
+          result, count, requirements);
+    }
+#endif
 
     /* Disabling pipeline libraries and dynamic vertex input on AMD drivers due to random crashes
      * that are also happening when enabling the extension, but not using it at all. This needs
@@ -1251,6 +1305,9 @@ GHOST_TSuccess GHOST_ContextVK::getVulkanHandles(GHOST_VulkanHandles &r_handles)
         &device_vk.queue_mutex,
         device_vk.vma_allocator,
     };
+#ifdef WITH_NVIDIA_NGX
+    r_handles.ngx_dlss_extensions_enabled = instance_vk.ngx_dlss_extensions_enabled;
+#endif
   }
 
   return GHOST_kSuccess;
@@ -1863,6 +1920,19 @@ GHOST_TSuccess GHOST_ContextVK::initializeDrawingContext()
 
       required_device_extensions.append(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     }
+
+#ifdef WITH_NVIDIA_NGX
+    blender::gpu::NGXDataPath ngx_data_path;
+    if (blender::gpu::ngx_data_path_get(ngx_data_path)) {
+      const auto ngx_info = blender::gpu::ngx_dlss_discovery_info(ngx_data_path.data());
+      uint32_t ngx_extension_count = 0;
+      VkExtensionProperties *ngx_requirements = nullptr;
+      const NVSDK_NGX_Result ngx_result = NVSDK_NGX_VULKAN_GetFeatureInstanceExtensionRequirements(
+          &ngx_info, &ngx_extension_count, &ngx_requirements);
+      instance_vk.ngx_instance_extensions_enabled = instance_vk.extensions.enable_ngx_requirements(
+          ngx_result, ngx_extension_count, ngx_requirements);
+    }
+#endif
 
     if (!instance_vk.create_instance(
             VK_MAKE_VERSION(context_major_version_, context_minor_version_, 0)))

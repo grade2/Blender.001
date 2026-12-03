@@ -38,6 +38,10 @@ namespace blender::gpu {
 
 using TimelineValue = uint64_t;
 
+/* Runs on the submission thread after graph recording. The caller must wait for submission and
+ * keep user_data alive until then. */
+using VKNativeCommandRecorder = void (*)(VkCommandBuffer, void *user_data);
+
 /**
  * Based on the usage of an Image View a different image view type should be created.
  *

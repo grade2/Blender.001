@@ -1049,6 +1049,8 @@ struct GHOST_VulkanHandles {
   void *queue_mutex;
   /** Vulkan memory allocator of the device. */
   VmaAllocator vma_allocator;
+  /** Whether NGX Super Resolution instance and device extensions were enabled. */
+  bool ngx_dlss_extensions_enabled = false;
 };
 
 #endif

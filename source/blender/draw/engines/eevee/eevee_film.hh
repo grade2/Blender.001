@@ -35,6 +35,7 @@
 
 #include "DNA_scene_types.h"
 #include "DRW_render.hh"
+#include "RE_eevee_dlss.hh"
 
 #include "draw_pass.hh"
 
@@ -100,6 +101,21 @@ class Film {
   /** Denoising depth accumulation texture. Separated because using a different format. */
   Texture denoising_depth_tx_;
 
+  DLSSHistory dlss_viewport_history_;
+  DLSSHistory *dlss_final_history_ = nullptr;
+  Texture dlss_color_tx_;
+  Texture dlss_color_sum_tx_;
+  Texture dlss_depth_tx_;
+  Texture dlss_motion_tx_;
+  Texture dlss_output_tx_;
+  float2 dlss_final_jitter_ = float2(0.0f);
+  float dlss_sample_weight_ = 1.0f;
+  bool dlss_reset_ = false;
+
+  void dlss_init(const int2 &output_extent);
+  void dlss_prepare(View &view);
+  void dlss_resolve();
+
   PassSimple accumulate_ps_ = {"Film.Accumulate"};
   PassSimple copy_ps_ = {"Film.Copy"};
   PassSimple cryptomatte_post_ps_ = {"Film.Cryptomatte.Post"};
@@ -120,7 +136,13 @@ class Film {
 
  public:
   Film(Instance &inst, FilmData &data) : inst_(inst), data_(data) {};
-  ~Film() {};
+  ~Film();
+
+  void set_dlss_history(DLSSHistory *history)
+  {
+    dlss_final_history_ = history;
+  }
+  void dlss_finish();
 
   void init(const int2 &full_extent, const rcti *output_rect);
 
@@ -201,6 +223,11 @@ class Film {
   int scaling_factor_get() const
   {
     return data_.scaling_factor;
+  }
+
+  bool dlss_enabled() const
+  {
+    return data_.use_dlss_resolution;
   }
 
   float2 pixel_jitter_get() const;

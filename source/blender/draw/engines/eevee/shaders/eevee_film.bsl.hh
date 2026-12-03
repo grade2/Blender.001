@@ -286,6 +286,16 @@ struct Film {
 
     FilmSample film_sample = uniforms.uniform_buf.film.samples[sample_n];
 
+    if (uniforms.uniform_buf.film.use_dlss_resolution) {
+      const FilmData &film = uniforms.uniform_buf.film;
+      float2 coord = (float2(texel_film) + 0.5f) * film.extent_inv *
+                         float2(film.render_extent) -
+                     0.5f + film.subpixel_offset;
+      film_sample.texel = clamp(int2(round(coord)), int2(0), film.render_extent - 1);
+      film_sample.weight = 1.0f;
+      return film_sample;
+    }
+
     if (scaling_factor > 1) {
       /* We are working in the render pixel region on the film. We use film pixel units. */
 
@@ -1438,6 +1448,64 @@ void accumulate_comp([[resource_table]] Film &film,
   film.process_render_sample(texel_film, out_color, out_depth);
 }
 
+struct DLSSPrepare {
+  [[resource_table]] CameraVelocity camera;
+  [[resource_table]] draw::View views;
+  [[sampler(0)]] sampler2DDepth depth_tx;
+  [[sampler(1)]] sampler2D vector_tx;
+  [[sampler(2)]] sampler2D color_tx;
+  [[image(0, write, SFLOAT_32)]] image2D out_depth;
+  [[image(1, write, SFLOAT_16_16)]] image2D out_motion;
+  [[image(2, read_write, SFLOAT_32_32_32_32)]] image2D sum_color;
+  [[image(3, write, SFLOAT_16_16_16_16)]] image2D out_color;
+  [[push_constant]] const float sample_weight;
+};
+
+[[compute, local_size(FILM_GROUP_SIZE, FILM_GROUP_SIZE)]]
+void dlss_prepare([[resource_table]] DLSSPrepare &res,
+                  [[global_invocation_id]] const uint3 global_id)
+{
+  int2 texel = int2(global_id.xy);
+  int2 extent = textureSize(res.color_tx, 0);
+  if (any(greaterThanEqual(texel, extent))) {
+    return;
+  }
+  float depth = reverse_z::read(texelFetch(res.depth_tx, texel, 0).x);
+  float2 motion = res.camera.resolve_local(res.views, res.vector_tx, texel, depth).xy;
+  motion *= float2(extent);
+  if (any(isnan(motion)) || any(isinf(motion))) {
+    motion = float2(0.0f);
+  }
+  float4 color = texelFetch(res.color_tx, texel, 0);
+  color.a = saturate(1.0f - color.a);
+  if (res.sample_weight < 1.0f) {
+    color = mix(imageLoadFast(res.sum_color, texel), color, res.sample_weight);
+  }
+  imageStore(res.sum_color, texel, color);
+  imageStore(res.out_color, texel, color);
+  imageStore(res.out_depth, texel, float4(depth));
+  imageStore(res.out_motion, texel, float4(motion, 0.0f, 0.0f));
+}
+
+struct DLSSResolve {
+  [[sampler(0)]] sampler2D input_tx;
+  [[image(0, read_write, SFLOAT_16_16_16_16)]] image2D combined_img;
+};
+
+[[compute, local_size(FILM_GROUP_SIZE, FILM_GROUP_SIZE)]]
+void dlss_resolve([[resource_table]] DLSSResolve &res,
+                  [[global_invocation_id]] const uint3 global_id)
+{
+  int2 texel = int2(global_id.xy);
+  if (any(greaterThanEqual(texel, textureSize(res.input_tx, 0)))) {
+    return;
+  }
+  /* DLSS reconstructs RGB; preserve EEVEE's film opacity. */
+  float4 color = imageLoadFast(res.combined_img, texel);
+  color.rgb = texelFetch(res.input_tx, texel, 0).rgb;
+  imageStore(res.combined_img, texel, color);
+}
+
 /* The combined pass is stored into its own 2D texture with a format of
  * SFLOAT_16_16_16_16. */
 struct ConvertCombined {
@@ -1513,6 +1581,9 @@ template void pass_convert<ConvertColor, true>(ConvertColor &, const uint3);
 template void pass_convert<ConvertCryptomatte, true>(ConvertCryptomatte &, const uint3);
 
 }  // namespace eevee::film
+
+PipelineCompute eevee_film_dlss_prepare(eevee::film::dlss_prepare);
+PipelineCompute eevee_film_dlss_resolve(eevee::film::dlss_resolve);
 
 PipelineCompute eevee_film_comp(eevee::film::accumulate_comp,
                                 eevee::film::FilmConstants{

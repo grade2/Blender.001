@@ -105,11 +105,13 @@ enum eGPUMaterialFlag {
 
   /* Signals scene time use. */
   GPU_MATFLAG_SCENE_TIME = (1 << 25),
-  GPU_MATFLAG_COMPUTE_GRID = (1 << 26),
 
   /* Signals that diffuse closures might have a non-zero roughness, which require extra space in
      GBuffer to store the roughness. */
   GPU_MATFLAG_DIFFUSE_ROUGHNESS = (1 << 26),
+
+  /* Signals that the material samples light probes during surface evaluation. */
+  GPU_MATFLAG_IBL = (1 << 27),
 
   /* Tells the render engine the material was just compiled or updated. */
   GPU_MATFLAG_UPDATED = (1 << 29),
@@ -154,8 +156,7 @@ GPUMaterialFromNodeTreeResult GPU_material_from_nodetree(
     bool deferred_compilation,
     GPUCodegenCallbackFn callback,
     void *thunk,
-    GPUMaterialPassReplacementCallbackFn pass_replacement_cb = nullptr,
-    bNodeTree *vertex_tree = nullptr);
+    GPUMaterialPassReplacementCallbackFn pass_replacement_cb = nullptr);
 
 /* A callback passed to GPU_material_from_callbacks to construct the material graph by adding and
  * linking the necessary GPU material nodes. */
@@ -209,9 +210,6 @@ void GPU_material_uniform_buffer_create(GPUMaterial *material, ListBaseT<LinkDat
 bool GPU_material_has_surface_output(GPUMaterial *mat);
 bool GPU_material_has_volume_output(GPUMaterial *mat);
 bool GPU_material_has_displacement_output(GPUMaterial *mat);
-bool GPU_material_has_vertex_output(GPUMaterial *mat);
-void GPU_material_vertex_tangent_uv_map_set(GPUMaterial *mat, const char *name);
-const char *GPU_material_vertex_tangent_uv_map_get(const GPUMaterial *mat);
 
 bool GPU_material_flag_get(const GPUMaterial *mat, eGPUMaterialFlag flag);
 
@@ -615,7 +613,6 @@ struct GPUCodegenOutput {
   std::string attr_load;
   /* Node-tree functions calls. */
   GPUGraphOutput displacement;
-  GPUGraphOutput vertex;
   GPUGraphOutput surface;
   GPUGraphOutput volume;
   GPUGraphOutput thickness;
@@ -701,8 +698,6 @@ bool GPU_stack_link_zone(GPUMaterial *material,
 void GPU_material_output_surface(GPUMaterial *material, GPUNodeLink *link);
 void GPU_material_output_volume(GPUMaterial *material, GPUNodeLink *link);
 void GPU_material_output_displacement(GPUMaterial *material, GPUNodeLink *link);
-/** A float4x4 containing position, normal, and tangent/handedness in its first three columns. */
-void GPU_material_output_vertex(GPUMaterial *material, GPUNodeLink *link);
 void GPU_material_output_thickness(GPUMaterial *material, GPUNodeLink *link);
 
 void GPU_material_add_output_link_aov(GPUMaterial *material, GPUNodeLink *link, int hash);

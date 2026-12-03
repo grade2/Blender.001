@@ -17,6 +17,9 @@
 #include "BLI_set.hh"
 
 #include "BKE_compositor.hh"
+#include "CLG_log.h"
+#include "DNA_camera_types.h"
+#include "GPU_dlss.hh"
 #include "BKE_scene.hh"
 
 #include "GPU_framebuffer.hh"
@@ -195,6 +198,7 @@ inline bool operator==(const FilmData &a, const FilmData &b)
   return (a.extent == b.extent) && (a.offset == b.offset) &&
          (a.render_extent == b.render_extent) && (a.overscan == b.overscan) &&
          (a.filter_radius == b.filter_radius) && (a.scaling_factor == b.scaling_factor) &&
+         (a.use_dlss_resolution == b.use_dlss_resolution) &&
          (a.background_opacity == b.background_opacity);
 }
 
@@ -389,6 +393,7 @@ void Film::init(const int2 &extent, const rcti *output_rect)
     data_.offset = int2(output_rect->xmin, output_rect->ymin);
     data_.extent_inv = 1.0f / float2(data_.extent);
     data_.render_extent = divide_ceil(data_.extent, int2(data_.scaling_factor));
+    dlss_init(extent);
     /* Panoramic overscan widens each face FOV (see `Camera::sync`). */
     data_.overscan = inst_.camera.is_panoramic() ?
                          0 :
@@ -633,6 +638,7 @@ void Film::sync()
   /* The fragment shader path below is only safe to call once per frame, so force the
    * compute path for panoramic to avoid a race between accumulate calls. */
   use_compute_ = !inst_.is_viewport() || inst_.camera.is_panoramic() ||
+                  data_.use_dlss_resolution ||
                  GPU_type_matches(GPU_DEVICE_INTEL, GPU_OS_MAC, GPU_DRIVER_ANY) ||
                  GPU_type_matches_ex(
                      GPU_DEVICE_QUALCOMM, GPU_OS_WIN, GPU_DRIVER_ANY, GPU_BACKEND_VULKAN);
@@ -752,6 +758,9 @@ void Film::end_sync()
 float2 Film::pixel_jitter_get() const
 {
   float2 jitter = inst_.sampling.rng_2d_get(SAMPLING_FILTER_U);
+  if (data_.use_dlss_resolution) {
+    return inst_.is_viewport() ? jitter - 0.5f : dlss_final_jitter_;
+  }
 
   if (!use_box_filter && data_.filter_radius < M_SQRT1_2 && !inst_.camera.is_panoramic() &&
       !inst_.sampling.use_custom_pixel_jitter_sample())
@@ -793,7 +802,7 @@ float2 Film::pixel_jitter_get() const
 
 eViewLayerEEVEEPassType Film::enabled_passes_get() const
 {
-  if (inst_.is_viewport() && use_reprojection_) {
+  if (data_.use_dlss_resolution || (inst_.is_viewport() && use_reprojection_)) {
     /* Enable motion vector rendering but not the accumulation buffer. */
     return enabled_passes_ | EEVEE_RENDER_PASS_VECTOR;
   }
@@ -811,6 +820,9 @@ int Film::cryptomatte_layer_len_get() const
 
 void Film::update_sample_table()
 {
+  if (data_.use_dlss_resolution && !inst_.is_viewport() && inst_.sampling.sample_index() == 1) {
+    dlss_final_jitter_ = inst_.sampling.rng_2d_get(SAMPLING_FILTER_U) - 0.5f;
+  }
   /* Offset in render target pixels. */
   data_.subpixel_offset = pixel_jitter_get();
 
@@ -824,7 +836,11 @@ void Film::update_sample_table()
   }
 
   data_.samples_len = 0;
-  if (inst_.camera.is_panoramic()) {
+  if (data_.use_dlss_resolution) {
+    data_.samples_len = 1;
+    data_.samples_weight_total = 1.0f;
+  }
+  else if (inst_.camera.is_panoramic()) {
     /* Samples are jittered and weighted on the GPU (see `panoramic_sample_get`). */
     data_.samples_len = FILM_PANORAMIC_SAMPLE_LEN;
   }
@@ -935,6 +951,193 @@ void Film::update_sample_table()
   }
 }
 
+Film::~Film()
+{
+  gpu::dlss_feature_free(dlss_viewport_history_.feature);
+}
+
+void Film::dlss_init(const int2 &output_extent)
+{
+  data_.use_dlss_resolution = false;
+  if (inst_.is_baking()) {
+    return;
+  }
+
+  const bool viewport = inst_.is_viewport();
+  const Scene &scene = *inst_.scene;
+  DLSSHistory *history = viewport ? &dlss_viewport_history_ : dlss_final_history_;
+  if (!history) {
+    return;
+  }
+  const bool requested = (scene.eevee.flag &
+                          (viewport ? SCE_EEVEE_DLSS_VIEWPORT : SCE_EEVEE_DLSS_RENDER)) != 0;
+  const auto clear = [&]() {
+    gpu::dlss_feature_free(history->feature);
+    *history = {};
+  };
+  const auto fallback = [&](const char *reason) {
+    if (viewport) {
+      inst_.info_append_i18n("DLSS unavailable: {}", reason);
+    }
+    else {
+      CLOG_WARN(&Instance::log, "DLSS unavailable: %s", reason);
+    }
+  };
+  if (!requested) {
+    clear();
+    dlss_color_tx_.free();
+    dlss_color_sum_tx_.free();
+    dlss_depth_tx_.free();
+    dlss_motion_tx_.free();
+    dlss_output_tx_.free();
+    return;
+  }
+
+  const blender::Camera *camera_data =
+      (inst_.camera_eval_object && inst_.camera_eval_object->type == OB_CAMERA) ?
+          reinterpret_cast<const blender::Camera *>(inst_.camera_eval_object->data) :
+          nullptr;
+  if (inst_.is_viewport_image_render || inst_.camera.is_panoramic() ||
+      inst_.camera.overscan() > 0.0f || data_.offset != int2(0) ||
+      data_.extent != output_extent || (scene.r.mode & R_MBLUR) ||
+      (camera_data && (camera_data->dof.flag & CAM_DOF_ENABLED)))
+  {
+    clear();
+    fallback("the current camera, render region, motion blur, or depth of field is unsupported");
+    return;
+  }
+
+  const int quality_setting = viewport ? scene.eevee.dlss_viewport_quality :
+                                         scene.eevee.dlss_render_quality;
+  gpu::DLSSQuality quality = gpu::DLSSQuality::Quality;
+  if (quality_setting == SCE_EEVEE_DLSS_BALANCED) {
+    quality = gpu::DLSSQuality::Balanced;
+  }
+  else if (quality_setting == SCE_EEVEE_DLSS_PERFORMANCE) {
+    quality = gpu::DLSSQuality::Performance;
+  }
+  if (history->output_extent != output_extent || history->quality != quality_setting) {
+    clear();
+    history->output_extent = output_extent;
+    history->quality = quality_setting;
+  }
+  if (history->failed) {
+    fallback("initialization or evaluation failed; change quality to retry");
+    return;
+  }
+  if (!history->feature) {
+    int2 extent;
+    if (!gpu::dlss_supported() || !gpu::dlss_optimal_size(output_extent, quality, extent) ||
+        math::reduce_min(extent) <= 0 || extent == output_extent ||
+        extent.x > output_extent.x || extent.y > output_extent.y)
+    {
+      fallback("NGX Vulkan Super Resolution or the selected resolution is unavailable");
+      return;
+    }
+    history->feature = gpu::dlss_feature_create(extent, output_extent, quality);
+    if (!history->feature) {
+      history->failed = true;
+      fallback("NGX feature creation failed");
+      return;
+    }
+    history->render_extent = extent;
+    dlss_reset_ = true;
+  }
+
+  const int frame = scene.r.cfra;
+  const bool consecutive = int64_t(frame) - int64_t(history->frame) == 1;
+  dlss_reset_ = dlss_reset_ || history->camera != inst_.camera_orig_object ||
+                (!consecutive && (!viewport || history->frame != frame));
+  history->camera = inst_.camera_orig_object;
+
+  data_.use_dlss_resolution = true;
+  data_.scaling_factor = 1;
+  data_.render_extent = history->render_extent;
+  data_.texture_lod_bias = float(data_.render_extent.x) / (1.5f * float(output_extent.x));
+  dlss_final_jitter_ = float2(0.0f);
+
+  using gpu::TextureFormat;
+  dlss_color_tx_.ensure_2d(TextureFormat::SFLOAT_16_16_16_16, history->render_extent);
+  dlss_color_sum_tx_.ensure_2d(TextureFormat::SFLOAT_32_32_32_32, history->render_extent);
+  dlss_depth_tx_.ensure_2d(TextureFormat::SFLOAT_32, history->render_extent);
+  dlss_motion_tx_.ensure_2d(TextureFormat::SFLOAT_16_16, history->render_extent);
+  dlss_output_tx_.ensure_2d(TextureFormat::SFLOAT_16_16_16_16, output_extent);
+}
+
+void Film::dlss_prepare(View &view)
+{
+  auto &velocity = inst_.velocity;
+  const auto next = inst_.is_viewport() ? STEP_PREVIOUS : STEP_NEXT;
+  const auto &buffers = inst_.render_buffers;
+  dlss_sample_weight_ = inst_.is_viewport() ? 1.0f : 1.0f / float(inst_.sampling.sample_index());
+
+  PassSimple pass("Film.DLSS.Prepare");
+  pass.shader_set(inst_.shaders.static_shader_get(FILM_DLSS_PREPARE));
+  pass.bind_ubo("camera_prev", &(*velocity.camera_steps[STEP_PREVIOUS]));
+  pass.bind_ubo("camera_curr", &(*velocity.camera_steps[STEP_CURRENT]));
+  pass.bind_ubo("camera_next", &(*velocity.camera_steps[next]));
+  pass.bind_texture("depth_tx", buffers.depth_tx);
+  pass.bind_texture("vector_tx", buffers.vector_tx);
+  pass.bind_texture("color_tx", combined_final_tx_);
+  pass.bind_image("out_depth", &dlss_depth_tx_);
+  pass.bind_image("out_motion", &dlss_motion_tx_);
+  pass.bind_image("sum_color", &dlss_color_sum_tx_);
+  pass.bind_image("out_color", &dlss_color_tx_);
+  pass.push_constant("sample_weight", dlss_sample_weight_);
+  pass.barrier(GPU_BARRIER_TEXTURE_FETCH | GPU_BARRIER_SHADER_IMAGE_ACCESS);
+  pass.dispatch(int3(math::divide_ceil(data_.render_extent, int2(FILM_GROUP_SIZE)), 1));
+  inst_.manager->submit(pass, view);
+}
+
+void Film::dlss_resolve()
+{
+  DLSSHistory &history = inst_.is_viewport() ? dlss_viewport_history_ : *dlss_final_history_;
+  if (history.failed) {
+    return;
+  }
+  const gpu::DLSSFrame frame{dlss_color_tx_,
+                             dlss_depth_tx_,
+                             dlss_motion_tx_,
+                             dlss_output_tx_,
+                             data_.subpixel_offset,
+                             dlss_reset_};
+  if (!gpu::dlss_evaluate(history.feature, frame)) {
+    history.failed = true;
+    data_.use_history = false;
+    CLOG_WARN(&Instance::log, "DLSS evaluation failed; using the spatially resolved EEVEE result");
+    if (inst_.is_viewport()) {
+      inst_.sampling.reset();
+    }
+    return;
+  }
+  CLOG_DEBUG(&Instance::log,
+             "DLSS %s evaluated %dx%d -> %dx%d (frame %d, reset %d)",
+             inst_.is_viewport() ? "viewport" : "render",
+             data_.render_extent.x,
+             data_.render_extent.y,
+             data_.extent.x,
+             data_.extent.y,
+             inst_.scene->r.cfra,
+             dlss_reset_);
+  history.frame = inst_.scene->r.cfra;
+  dlss_reset_ = false;
+
+  PassSimple pass("Film.DLSS.Resolve");
+  pass.shader_set(inst_.shaders.static_shader_get(FILM_DLSS_RESOLVE));
+  pass.bind_texture("input_tx", dlss_output_tx_);
+  pass.bind_image("combined_img", &combined_tx_.current());
+  pass.barrier(GPU_BARRIER_TEXTURE_FETCH | GPU_BARRIER_SHADER_IMAGE_ACCESS);
+  pass.dispatch(int3(math::divide_ceil(data_.extent, int2(FILM_GROUP_SIZE)), 1));
+  inst_.manager->submit(pass);
+}
+
+void Film::dlss_finish()
+{
+  if (data_.use_dlss_resolution && inst_.sampling.sample_index() > 0) {
+    dlss_resolve();
+  }
+}
+
 void Film::accumulate(View &view, gpu::Texture *combined_final_tx)
 {
   if (inst_.is_viewport()) {
@@ -955,6 +1158,13 @@ void Film::accumulate(View &view, gpu::Texture *combined_final_tx)
 
   combined_tx_.swap();
   weight_tx_.swap();
+
+  if (data_.use_dlss_resolution) {
+    dlss_prepare(view);
+    if (inst_.is_viewport()) {
+      dlss_resolve();
+    }
+  }
 
   /* copy_ps_ reads in_combined_tx so it must run after the swap. */
   inst_.manager->submit(copy_ps_, view);

@@ -110,18 +110,6 @@ static void rna_Material_update(Main * /*bmain*/, Scene * /*scene*/, PointerRNA 
   WM_main_add_notifier(NC_MATERIAL | ND_SHADING, ma);
 }
 
-static bool rna_Material_vertex_node_tree_poll(PointerRNA * /*ptr*/, PointerRNA value)
-{
-  const bNodeTree *tree = static_cast<const bNodeTree *>(value.data);
-  return tree != nullptr && tree->type == NTREE_VERTEX;
-}
-
-static void rna_Material_vertex_node_tree_update(Main *bmain, Scene *scene, PointerRNA *ptr)
-{
-  DEG_relations_tag_update(bmain);
-  rna_Material_update(bmain, scene, ptr);
-}
-
 static void rna_Material_update_previews(Main * /*bmain*/, Scene * /*scene*/, PointerRNA *ptr)
 {
   Material *ma = id_cast<Material *>(ptr->owner_id);
@@ -1358,17 +1346,6 @@ void RNA_def_material(BlenderRNA *brna)
   RNA_def_property_clear_flag(prop, PROP_PTR_NO_OWNERSHIP);
   RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
   RNA_def_property_ui_text(prop, "Node Tree", "Node tree for node based materials");
-
-  prop = RNA_def_property(srna, "vertex_node_tree", PROP_POINTER, PROP_NONE);
-  RNA_def_property_struct_type(prop, "VertexNodeTree");
-  RNA_def_property_flag(prop, PROP_EDITABLE | PROP_ID_REFCOUNT);
-  RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
-  RNA_def_property_pointer_funcs(
-      prop, nullptr, nullptr, nullptr, "rna_Material_vertex_node_tree_poll");
-  RNA_def_property_ui_text(
-      prop, "Vertex Node Tree", "Shared node tree for GPU vertex deformation");
-  RNA_def_property_update(
-      prop, NC_MATERIAL | ND_SHADING_LINKS, "rna_Material_vertex_node_tree_update");
 
   prop = RNA_def_property(srna, "use_nodes", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "use_nodes", 1);

@@ -56,6 +56,8 @@ void register_shader_nodes()
   register_node_type_sh_hair_info();
   register_node_type_sh_holdout();
   register_node_type_sh_hue_sat();
+  register_node_type_sh_ibl_diffuse();
+  register_node_type_sh_ibl_reflection();
   register_node_type_sh_invert();
   register_node_type_sh_layer_weight();
   register_node_type_sh_light_accumulation();

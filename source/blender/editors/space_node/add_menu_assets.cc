@@ -156,10 +156,6 @@ static Set<StringRef> get_builtin_menus(const int tree_type)
               "Utilities/Vector",
               "Group",
               "Layout"};
-    case NTREE_COMPUTE:
-      return {"Input", "Instances", "Buffer", "Output", "Utilities", "Group", "Layout"};
-    case NTREE_VERTEX:
-      return {"Input", "Output", "Texture", "Utilities", "Group", "Layout"};
     case NTREE_SHADER:
       return {"Input",
               "Input/Constant",

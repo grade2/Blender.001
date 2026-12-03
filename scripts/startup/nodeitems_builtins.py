@@ -43,7 +43,6 @@ node_tree_group_type = {
     'ShaderNodeTree': 'ShaderNodeGroup',
     'TextureNodeTree': 'TextureNodeGroup',
     'GeometryNodeTree': 'GeometryNodeGroup',
-    'VertexNodeTree': 'VertexNodeGroup',
 }
 
 

@@ -15,6 +15,7 @@
 
 #include "DRW_render.hh"
 
+#include "RE_eevee_dlss.hh"
 #include "RE_pipeline.h"
 
 #include "eevee_engine.h" /* Own include. */
@@ -62,6 +63,7 @@ static void eevee_render(RenderEngine *engine, Depsgraph *depsgraph)
     RE_GetViewPlane(render, &view_rect, &rect);
     rcti visible_rect = rect;
 
+    instance->film.set_dlss_history(RE_eevee_dlss_history_get(engine, layer->name, viewname));
     instance->init(size, &rect, &visible_rect, engine, depsgraph, camera_original_ob, layer);
     instance->render_frame(engine, layer, viewname);
   };

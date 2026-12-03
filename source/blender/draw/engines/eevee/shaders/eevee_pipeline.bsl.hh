@@ -19,7 +19,6 @@ struct PipelineConstants {
   [[compilation_constant]] bool use_ambient_occlusion;
   [[compilation_constant]] bool use_velocity;
   [[compilation_constant]] bool use_transparency;
-  [[compilation_constant]] bool use_compute_grid;
   [[compilation_constant]] bool use_clip_plane;
   [[compilation_constant]] bool use_diffuse;
   [[compilation_constant]] bool use_translucent;
@@ -35,6 +34,8 @@ struct PipelineConstants {
   [[compilation_constant]] bool is_capture_pipe;
   [[compilation_constant]] bool is_occupancy_pipe;
   [[compilation_constant]] bool use_forward_lighting;
+  [[compilation_constant]] bool use_ibl;
+  [[compilation_constant]] bool use_probe_resources;
   [[compilation_constant]] bool use_multi_viewport;
   [[compilation_constant]] bool use_barycentric;
   [[compilation_constant]] int closure_bin_count;

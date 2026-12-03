@@ -280,8 +280,6 @@ enum eNodeTree_Type : int {
   NTREE_COMPOSIT = 1,
   NTREE_TEXTURE = 2,
   NTREE_GEOMETRY = 3,
-  NTREE_VERTEX = 4,
-  NTREE_COMPUTE = 5,
 };
 
 /** #NodeTree.flag */
@@ -2384,6 +2382,14 @@ struct NodeImageFile {
   char name[/*FILE_MAX*/ 1024] = "";
   ImageFormatData im_format;
   int sfra = 0, efra = 0;
+};
+
+struct NodeCompositorFrameBuffer {
+  DNA_DEFINE_CXX_METHODS(NodeCompositorFrameBuffer)
+
+  char buffer_name[64] = "";
+  eNodeSocketDatatype data_type = SOCK_RGBA;
+  char _pad[2] = {};
 };
 
 struct NodeCompositorFileOutputItem {

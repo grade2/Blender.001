@@ -3,18 +3,45 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "DNA_node_types.h"
+#include "DNA_object_types.h"
+
+#include "BLI_string.hh"
 
 #include "GPU_shader.hh"
 
 #include "COM_context.hh"
 #include "COM_render_context.hh"
 #include "COM_static_cache_manager.hh"
+#include "COM_viewport_camera.hh"
 
 namespace blender::compositor {
 
 Context::Context(StaticCacheManager &cache_manager,
                  bke::ComputeContextCache &compute_context_cache)
     : cache_manager_(cache_manager), compute_context_cache_(compute_context_cache) {};
+
+Object *ViewportCamera::socket_object()
+{
+  /* Socket logs can retain the pointer after evaluation. Only the identity is persistent;
+   * the matrices and camera parameters belong to the individual draw context. */
+  static Object object{};
+  static const bool initialized = [] {
+    STRNCPY(object.id.name, "OBViewport Camera");
+    return true;
+  }();
+  UNUSED_VARS(initialized);
+  return &object;
+}
+
+Object *Context::get_active_camera() const
+{
+  return this->get_scene().camera;
+}
+
+const ViewportCamera *Context::get_viewport_camera() const
+{
+  return nullptr;
+}
 
 Result Context::get_pass(const Scene * /*scene*/, int /*view_layer*/, const char * /*name*/)
 {

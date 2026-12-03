@@ -13,7 +13,6 @@
 #include "DNA_layer_types.h"
 #include "DNA_lightprobe_types.h"
 #include "DNA_meta_types.h"
-#include "DNA_node_types.h"
 #include "DNA_object_types.h"
 
 #include "BLI_math_rotation_c.hh"
@@ -460,12 +459,6 @@ void rna_Object_internal_update_data_impl(PointerRNA *ptr)
 void rna_Object_internal_update_data(Main * /*bmain*/, Scene * /*scene*/, PointerRNA *ptr)
 {
   rna_Object_internal_update_data_impl(ptr);
-}
-
-static bool rna_Object_compute_node_tree_poll(PointerRNA * /*ptr*/, PointerRNA value)
-{
-  const bNodeTree *tree = static_cast<const bNodeTree *>(value.data);
-  return tree != nullptr && tree->type == NTREE_COMPUTE;
 }
 
 void rna_Object_internal_update_data_dependency(Main *bmain, Scene * /*scene*/, PointerRNA *ptr)
@@ -3682,17 +3675,6 @@ static void rna_def_object(BlenderRNA *brna)
   RNA_def_property_range(prop, 0.001f, 10000.0f);
   RNA_def_property_ui_text(prop, "Instance Faces Scale", "Scale the face instance objects");
   RNA_def_property_update(prop, NC_OBJECT | ND_DRAW, "rna_Object_internal_update");
-
-  prop = RNA_def_property(srna, "compute_node_tree", PROP_POINTER, PROP_NONE);
-  RNA_def_property_struct_type(prop, "ComputeNodeTree");
-  RNA_def_property_flag(prop, PROP_EDITABLE | PROP_ID_REFCOUNT);
-  RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
-  RNA_def_property_pointer_funcs(
-      prop, nullptr, nullptr, nullptr, "rna_Object_compute_node_tree_poll");
-  RNA_def_property_ui_text(
-      prop, "Compute Node Tree", "Shared GPU compute graph for object instances and buffers");
-  RNA_def_property_update(
-      prop, NC_OBJECT | ND_DRAW, "rna_Object_internal_update_data_dependency");
 
   prop = RNA_def_property(srna, "instance_collection", PROP_POINTER, PROP_NONE);
   RNA_def_property_struct_type(prop, "Collection");

@@ -1265,6 +1265,34 @@ static void def_cmp_cryptomatte(BlenderRNA *brna, StructRNA *srna)
   def_node_image_user(brna, srna);
 }
 
+static void def_cmp_frame_buffer(BlenderRNA * /*brna*/, StructRNA *srna)
+{
+  static const EnumPropertyItem data_type_items[] = {
+      {SOCK_RGBA, "RGBA", ICON_NONE, "Color", ""},
+      {SOCK_FLOAT, "FLOAT", ICON_NONE, "Float", ""},
+      {SOCK_INT, "INT", ICON_NONE, "Integer", ""},
+      {SOCK_BOOLEAN, "BOOLEAN", ICON_NONE, "Boolean", ""},
+      {SOCK_VECTOR, "VECTOR", ICON_NONE, "Vector", ""},
+      {SOCK_MATRIX, "MATRIX", ICON_NONE, "Matrix", ""},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+
+  RNA_def_struct_sdna_from(srna, "NodeCompositorFrameBuffer", "storage");
+
+  PropertyRNA *prop = RNA_def_property(srna, "buffer_name", PROP_STRING, PROP_NONE);
+  RNA_def_property_string_sdna(prop, nullptr, "buffer_name");
+  RNA_def_property_ui_text(prop, "Buffer Name", "Name shared by the Set and Read nodes");
+  RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_update");
+
+  prop = RNA_def_property(srna, "data_type", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_sdna(prop, nullptr, "data_type");
+  RNA_def_property_enum_items(prop, data_type_items);
+  RNA_def_property_enum_default(prop, SOCK_RGBA);
+  RNA_def_property_ui_text(prop, "Data Type", "Type of the Value socket");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_socket_update");
+}
+
 void RNA_def_nodes_compositor(BlenderRNA *brna)
 {
   const auto define = [&](const char *base_name,
@@ -1342,6 +1370,7 @@ void RNA_def_nodes_compositor(BlenderRNA *brna)
   define("CompositorNode", "CompositorNodePlaneTrackDeform", def_cmp_planetrackdeform);
   define("CompositorNode", "CompositorNodePosterize");
   define("CompositorNode", "CompositorNodePremulKey");
+  define("CompositorNode", "CompositorNodeReadFrameBuffer", def_cmp_frame_buffer);
   define("CompositorNode", "CompositorNodeRelativeToPixel");
   define("CompositorNode", "CompositorNodeRGB");
   define("CompositorNode", "CompositorNodeRGBToBW");
@@ -1351,6 +1380,7 @@ void RNA_def_nodes_compositor(BlenderRNA *brna)
   define("CompositorNode", "CompositorNodeSceneTime");
   define("CompositorNode", "CompositorNodeSeparateColor", def_cmp_combsep_color);
   define("CompositorNode", "CompositorNodeSetAlpha");
+  define("CompositorNode", "CompositorNodeSetFrameBuffer", def_cmp_frame_buffer);
   define("CompositorNode", "CompositorNodeMaskToSDF");
   define("CompositorNode", "CompositorNodeSplit");
   define("CompositorNode", "CompositorNodeStabilize", def_cmp_stabilize2d);

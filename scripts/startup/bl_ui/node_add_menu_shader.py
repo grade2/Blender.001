@@ -122,6 +122,8 @@ class NODE_MT_shader_node_input_base(node_add_menu.NodeMenu):
                 "Portal Depth"
             ],
         )
+        self.node_operator(layout, "ShaderNodeIBLDiffuse", poll=object_eevee_shader_nodes_poll(context))
+        self.node_operator(layout, "ShaderNodeIBLReflection", poll=object_eevee_shader_nodes_poll(context))
         self.node_operator(layout, "ShaderNodeLightEvaluation", poll=object_eevee_shader_nodes_poll(context))
         self.node_operator(layout, "ShaderNodeLightInfo", poll=object_eevee_shader_nodes_poll(context))
         self.node_operator_with_outputs(

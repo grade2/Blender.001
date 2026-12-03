@@ -160,7 +160,7 @@ void FileOutput::add_meta_data(std::string key, std::string value)
   meta_data_.add(key, value);
 }
 
-void FileOutput::save(Scene *scene)
+bool FileOutput::save(Scene *scene)
 {
   ReportList reports;
   BKE_reports_init(&reports, RPT_STORE);
@@ -177,10 +177,11 @@ void FileOutput::save(Scene *scene)
     BKE_scene_ppm_get(&scene->r, render_result_->ppm);
   }
 
-  BKE_image_render_write(
+  const bool success = BKE_image_render_write(
       &reports, render_result_, scene, true, path_.c_str(), &format_, save_as_render_);
 
   BKE_reports_free(&reports);
+  return success;
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -196,11 +197,13 @@ FileOutput &RenderContext::get_file_output(std::string path,
       path, [&]() { return std::make_unique<FileOutput>(path, format, size, save_as_render); });
 }
 
-void RenderContext::save_file_outputs(Scene *scene)
+bool RenderContext::save_file_outputs(Scene *scene)
 {
+  bool success = true;
   for (std::unique_ptr<FileOutput> &file_output : file_outputs_.values()) {
-    file_output->save(scene);
+    success &= file_output->save(scene);
   }
+  return success;
 }
 
 }  // namespace blender::compositor

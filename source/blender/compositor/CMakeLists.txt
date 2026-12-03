@@ -30,6 +30,7 @@ set(SRC
   COM_conversion_operation.hh
   COM_derived_resources.hh
   COM_domain.hh
+  COM_frame_buffer_store.hh
   COM_group_node_operation.hh
   COM_implicit_input_operation.hh
   COM_init.hh
@@ -56,6 +57,7 @@ set(SRC
   COM_static_cache_manager.hh
   COM_undefined_node_operation.hh
   COM_utilities.hh
+  COM_viewport_camera.hh
   COM_zone_operation.hh
   COM_zone_tree_operation.hh
 
@@ -65,6 +67,7 @@ set(SRC
   intern/context.cc
   intern/conversion_operation.cc
   intern/domain.cc
+  intern/frame_buffer_store.cc
   intern/group_node_operation.cc
   intern/implicit_input_operation.cc
   intern/init.cc

@@ -419,8 +419,6 @@ struct Material {
    * the UI or Python API by setting `use_nodes = True`. Therefore, #nodetree is required to never
    * be nullptr. */
   struct bNodeTree *nodetree = nullptr;
-  /** Optional shared Main ID, independent of the embedded shader tree. */
-  struct bNodeTree *vertex_node_tree = nullptr;
   struct PreviewImage *preview = nullptr;
 
   /* Freestyle line settings. */

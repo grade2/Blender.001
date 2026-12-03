@@ -706,10 +706,7 @@ void ForwardPipeline::render(View &view,
   GPU_debug_group_end();
 
   if (has_transparent_) {
-    if (!inst_.manager->transparent_resource_budget_valid()) {
-      inst_.info_append("Compute transparency exceeds the explicit 4096 resource slot budget");
-    }
-    inst_.manager->submit_transparent(transparent_ps_, view);
+    inst_.manager->submit(transparent_ps_, view);
   }
 
   combined_fb.bind();
@@ -790,6 +787,24 @@ void DeferredLayerBase::gbuffer_pass_sync(Instance &inst)
   closure_bits_ = CLOSURE_NONE;
   closure_count_ = 0;
   radiance_behind_tx_ = nullptr;
+}
+
+PassMain::Sub *DeferredLayerBase::gbuffer_material_pass(Instance &inst,
+                                                       blender::Material *blender_mat,
+                                                       GPUMaterial *gpumat)
+{
+  const bool is_hybrid = GPU_material_flag_get(gpumat, GPU_MATFLAG_SHADER_TO_RGBA) ||
+                         GPU_material_flag_get(gpumat, GPU_MATFLAG_LIGHTING);
+  const bool has_raycast = GPU_material_flag_get(gpumat, GPU_MATFLAG_RAYCAST);
+  const bool double_sided = !(blender_mat->blend_flag & MA_BL_CULL_BACKFACE);
+  PassMain::Sub *parent_pass = gbuffer_subpasses_[is_hybrid][has_raycast][double_sided];
+  PassMain::Sub &pass = parent_pass->sub(GPU_material_get_name(gpumat));
+  if (!is_hybrid && GPU_material_flag_get(gpumat, GPU_MATFLAG_IBL)) {
+    /* Keep probe sampler slots available to material textures that don't use the IBL nodes. */
+    pass.bind_resources(inst.sphere_probes);
+    pass.bind_resources(inst.volume_probes);
+  }
+  return &pass;
 }
 
 void DeferredLayer::begin_sync()
@@ -1077,8 +1092,7 @@ PassMain::Sub *DeferredLayer::material_add(blender::Material *blender_mat, GPUMa
   closure_bits_ |= closure_bits;
   closure_count_ = max_ii(closure_count_, count_bits_i(closure_bits));
 
-  PassMain::Sub *pass = get_gbuffer_subpass(blender_mat, gpumat);
-  PassMain::Sub *material_pass = &pass->sub(GPU_material_get_name(gpumat));
+  PassMain::Sub *material_pass = gbuffer_material_pass(inst_, blender_mat, gpumat);
   /* Set stencil for some deferred specialized shaders. */
   uint8_t material_stencil_bits = 0u;
   if (blender_mat->blend_flag & MA_BL_THICKNESS_FROM_SHADOW) {
@@ -1586,8 +1600,7 @@ PassMain::Sub *DeferredProbePipeline::material_add(blender::Material *blender_ma
   opaque_layer_.closure_bits_ |= closure_bits;
   opaque_layer_.closure_count_ = max_ii(opaque_layer_.closure_count_, count_bits_i(closure_bits));
 
-  PassMain::Sub *pass = opaque_layer_.get_gbuffer_subpass(blender_mat, gpumat);
-  return &pass->sub(GPU_material_get_name(gpumat));
+  return opaque_layer_.gbuffer_material_pass(inst_, blender_mat, gpumat);
 }
 
 void DeferredProbePipeline::render(View &view,
@@ -1688,8 +1701,7 @@ PassMain::Sub *PlanarProbePipeline::material_add(blender::Material *blender_mat,
   closure_bits_ |= closure_bits;
   closure_count_ = max_ii(closure_count_, count_bits_i(closure_bits));
 
-  PassMain::Sub *pass = get_gbuffer_subpass(blender_mat, gpumat);
-  return &pass->sub(GPU_material_get_name(gpumat));
+  return gbuffer_material_pass(inst_, blender_mat, gpumat);
 }
 
 void PlanarProbePipeline::render(View &view,

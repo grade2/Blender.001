@@ -23,6 +23,7 @@
 #include "BLT_translation.hh"
 
 #include "COM_node_operation.hh"
+#include "COM_viewport_camera.hh"
 
 #include "node_geometry_util.hh"
 
@@ -181,7 +182,10 @@ class ObjectInfoOperation : public NodeOperation {
       return;
     }
 
-    const float4x4 transform = object->object_to_world();
+    const ViewportCamera *viewport = object == ViewportCamera::socket_object() ?
+                                         this->context().get_viewport_camera() :
+                                         nullptr;
+    const float4x4 transform = viewport ? viewport->view_to_world : object->object_to_world();
 
     float3 location, scale;
     math::Quaternion rotation;

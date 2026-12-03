@@ -72,12 +72,6 @@ set(SRC
   intern/draw_cache_impl_volume.cc
   intern/draw_color_management.cc
   intern/draw_command.cc
-  intern/draw_compute.cc
-  intern/draw_compute_grid.cc
-  intern/draw_compute_grid.hh
-  intern/draw_compute_grid_shared.hh
-  intern/draw_compute.hh
-  intern/draw_compute_shared.hh
   intern/draw_context.cc
   intern/draw_curves.cc
   intern/draw_debug.cc
@@ -353,11 +347,6 @@ set(SHADER_SRC_DRAW
   intern/shaders/draw_curves_topology.bsl.hh
   intern/shaders/draw_shape.bsl.hh
   intern/shaders/draw_command_generate.bsl.hh
-  intern/shaders/draw_compute_instances.bsl.hh
-  intern/shaders/draw_compute_grid.bsl.hh
-  intern/shaders/draw_compute_buckets.bsl.hh
-  intern/shaders/draw_compute_resources.bsl.hh
-  intern/shaders/draw_compute_transparent.bsl.hh
   intern/shaders/draw_debug_draw_display.bsl.hh
   intern/shaders/draw_grease_pencil_lib.glsl
   intern/shaders/draw_grease_pencil.bsl.hh
@@ -383,8 +372,6 @@ set(SHADER_SRC_DRAW
 
   intern/draw_attribute_shader_shared.hh
   intern/draw_command_shared.hh
-  intern/draw_compute_shared.hh
-  intern/draw_compute_grid_shared.hh
   intern/draw_curves_defines.hh
   intern/draw_debug_shared.hh
   intern/draw_defines.hh
@@ -526,7 +513,6 @@ set(SHADER_SRC_EEVEE
   engines/eevee/shaders/eevee_uniform.bsl.hh
   engines/eevee/shaders/eevee_utility_tx.bsl.hh
   engines/eevee/shaders/eevee_velocity.bsl.hh
-  engines/eevee/shaders/eevee_vertex_lib.bsl.hh
   engines/eevee/shaders/eevee_volume.bsl.hh
   engines/eevee/shaders/eevee_volume_lib.bsl.hh
 
@@ -870,9 +856,6 @@ add_library(bf::draw ALIAS bf_draw)
 if(WITH_GTESTS)
   if(WITH_GPU_DRAW_TESTS)
     set(TEST_SRC
-      intern/draw_compute_test.cc
-      intern/draw_compute_grid_test.cc
-      intern/draw_compute_resources_test.cc
       tests/draw_curves_test.cc
       tests/draw_pass_test.cc
       tests/eevee_test.cc

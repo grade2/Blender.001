@@ -33,7 +33,8 @@ void forward_lighting_eval(KernelGlobals &kg,
                            float3 &transmittance)
 {
   const eevee::PipelineConstants &pipe = kg.pipe;
-  if (!pipe.is_occupancy_pipe && pipe.use_forward_lighting) [[static_branch]] {
+  if (pipe.use_probe_resources && !pipe.is_occupancy_pipe &&
+      pipe.use_forward_lighting) [[static_branch]] {
     LightEvalIterator &lights = kg.light_eval;
     const Uniform &uni = kg.uniforms;
     LightprobeRenderData &lightprobes = kg.lightprobes;

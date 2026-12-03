@@ -406,6 +406,11 @@ class Result {
 
   const ImplicitSharingPtr<> &sharing_info() const;
 
+  ResultStorageType storage_type() const
+  {
+    return storage_type_;
+  }
+
   /* Returns true if the result is a single value and false of it is an image. */
   bool is_single_value() const;
 

@@ -64,11 +64,6 @@ struct ObjectInfos {
 };
 
 struct ShadingData {
-  /** Object-space programmable vertex inputs. */
-  packed_float3 vertex_position;
-  packed_float3 vertex_normal;
-  float4 vertex_tangent;
-
   /** Fragment coordinate. */
   float4 frag_co;
   /** World position. */
@@ -107,10 +102,6 @@ struct ShadingData {
 
 /* Should eventually carry the needed resource tables. */
 struct KernelGlobals {
-  void grid_sample(float3 /*uv*/, float4 &value, float3 &gradient, float &valid)
-  {
-    value = float4(0.0f); gradient = float3(0.0f); valid = 0.0f;
-  }
   /* Add dummy push constant to tag struct as resource table.. */
   [[push_constant]] int dummy_;
 
@@ -257,6 +248,19 @@ Closure closure_eval(KernelGlobals & /*kg*/, ShadingData & /*sd*/, ClosureSheen 
 float4 closure_to_rgba(KernelGlobals & /*kg*/, ShadingData & /*sd*/, Closure /*closure*/)
 {
   return float4(0);
+}
+
+float3 ibl_diffuse(KernelGlobals & /*kg*/, const ShadingData & /*sd*/, float3 /*normal*/)
+{
+  return float3(0.0f);
+}
+
+float3 ibl_reflection(KernelGlobals & /*kg*/,
+                      const ShadingData & /*sd*/,
+                      float3 /*normal*/,
+                      float /*roughness*/)
+{
+  return float3(0.0f);
 }
 
 template<typename T> float3 F_brdf_single_scatter(float3 /*f0*/, float3 /*f90*/, T /*lut*/)

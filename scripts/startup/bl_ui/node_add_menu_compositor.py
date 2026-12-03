@@ -25,6 +25,7 @@ class NODE_MT_compositor_node_input_base(node_add_menu.NodeMenu):
         self.node_operator(layout, "GeometryNodeImportText")
         self.node_operator(layout, "CompositorNodeMask")
         self.node_operator(layout, "CompositorNodeMovieClip")
+        self.node_operator(layout, "CompositorNodeReadFrameBuffer")
         if context.space_data.node_tree_sub_type == 'SEQUENCER':
             self.node_operator(layout, "CompositorNodeSequencerStripInfo")
         self.node_operator(layout, "CompositorNodeStringToImage")
@@ -84,6 +85,7 @@ class NODE_MT_compositor_node_output_base(node_add_menu.NodeMenu):
         layout = self.layout
         self.node_operator(layout, "NodeEnableOutput")
         self.node_operator(layout, "NodeGroupOutput")
+        self.node_operator(layout, "CompositorNodeSetFrameBuffer")
         self.node_operator(layout, "CompositorNodeViewer")
         self.node_operator_with_searchable_enum(context, layout, "GeometryNodeWarning", "warning_type")
         if context.space_data.node_tree_sub_type == 'SCENE':

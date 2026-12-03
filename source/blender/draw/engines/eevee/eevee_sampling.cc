@@ -13,6 +13,7 @@
 #include "BKE_colortools.hh"
 #include "BKE_scene.hh"
 
+#include "BLI_hash_c.hh"
 #include "BLI_rand.hh"
 #include "BLI_rand_c.hh"
 #include "BLI_time.hh"
@@ -31,6 +32,8 @@ namespace blender::eevee {
 
 void Sampling::init(const Scene *scene)
 {
+  render_frame_ = scene->r.cfra;
+
   /* Note: Cycles have different option for view layers sample overrides. The current behavior
    * matches the default `Use`, which simply override if non-zero. */
   uint64_t render_sample_count = (inst_.view_layer->samples > 0) ? inst_.view_layer->samples :
@@ -301,6 +304,22 @@ void Sampling::step()
     BLI_halton_2d(primes, offset, sample_ * leap + 1, r);
     data_.dimensions[SAMPLING_PANORAMIC_U] = r[0];
     data_.dimensions[SAMPLING_PANORAMIC_V] = r[1];
+  }
+
+  if (!inst_.is_viewport() && !inst_.is_baking()) {
+    /* Rotate each Halton dimension by a deterministic offset for the output frame.
+     * Keep the offset constant across samples to preserve the low-discrepancy distribution. */
+    for (int i : IndexRange(SAMPLING_DIMENSION_COUNT)) {
+      if (use_custom_pixel_jitter_sample_ &&
+          (i == SAMPLING_FILTER_U || i == SAMPLING_FILTER_V || i == SAMPLING_TIME ||
+           i == SAMPLING_CLOSURE || i == SAMPLING_RAYTRACE_X))
+      {
+        continue;
+      }
+      const uint32_t hash = BLI_hash_int_2d(uint32_t(render_frame_), uint32_t(i));
+      const double offset = double(hash) / 4294967296.0;
+      data_.dimensions[i] = fractf(data_.dimensions[i] + offset);
+    }
   }
 
   for (int i : IndexRange(SAMPLING_DIMENSION_COUNT)) {

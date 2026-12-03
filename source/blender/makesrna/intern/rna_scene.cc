@@ -8633,6 +8633,13 @@ static void rna_def_scene_eevee(BlenderRNA *brna)
       {0, nullptr, 0, nullptr, nullptr},
   };
 
+  static const EnumPropertyItem dlss_quality_items[] = {
+      {SCE_EEVEE_DLSS_QUALITY, "QUALITY", 0, "Quality", "Prioritize image quality"},
+      {SCE_EEVEE_DLSS_BALANCED, "BALANCED", 0, "Balanced", "Balance image quality and performance"},
+      {SCE_EEVEE_DLSS_PERFORMANCE, "PERFORMANCE", 0, "Performance", "Prioritize performance"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+
   srna = RNA_def_struct(brna, "SceneEEVEE", nullptr);
   RNA_def_struct_path_func(srna, "rna_SceneEEVEE_path");
   RNA_def_struct_ui_text(srna, "Scene Display", "Scene display settings for 3D viewport");
@@ -8701,6 +8708,35 @@ static void rna_def_scene_eevee(BlenderRNA *brna)
   RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
   RNA_def_property_update(prop, NC_SCENE | ND_RENDER_OPTIONS, nullptr);
   RNA_def_property_flag(prop, PROP_ANIMATABLE);
+
+  /* DLSS Super Resolution. */
+  prop = RNA_def_property(srna, "use_dlss_viewport", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "flag", SCE_EEVEE_DLSS_VIEWPORT);
+  RNA_def_property_ui_text(prop, "DLSS", "Use NVIDIA DLSS Super Resolution in the rendered viewport");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
+  RNA_def_property_update(prop, NC_SCENE | ND_RENDER_OPTIONS, nullptr);
+
+  prop = RNA_def_property(srna, "dlss_viewport_quality", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, dlss_quality_items);
+  RNA_def_property_ui_text(prop, "DLSS Quality", "DLSS quality mode in the rendered viewport");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
+  RNA_def_property_update(prop, NC_SCENE | ND_RENDER_OPTIONS, nullptr);
+
+  prop = RNA_def_property(srna, "use_dlss_render", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "flag", SCE_EEVEE_DLSS_RENDER);
+  RNA_def_property_ui_text(prop, "DLSS", "Use NVIDIA DLSS Super Resolution in final renders");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
+  RNA_def_property_update(prop, NC_SCENE | ND_RENDER_OPTIONS, nullptr);
+
+  prop = RNA_def_property(srna, "dlss_render_quality", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, dlss_quality_items);
+  RNA_def_property_ui_text(prop, "DLSS Quality", "DLSS quality mode in final renders");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
+  RNA_def_property_update(prop, NC_SCENE | ND_RENDER_OPTIONS, nullptr);
 
   prop = RNA_def_property(srna, "ray_tracing_method", PROP_ENUM, PROP_NONE);
   RNA_def_property_enum_items(prop, ray_tracing_method_items);

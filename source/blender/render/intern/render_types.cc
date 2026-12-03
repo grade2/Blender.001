@@ -19,6 +19,7 @@
 #include "render_result.h"
 
 #include "GPU_context.hh"
+#include "GPU_dlss.hh"
 
 #include "WM_api.hh"
 #include "wm_window.hh"
@@ -75,6 +76,9 @@ bool Render::prepare_viewlayer(ViewLayer *view_layer, Depsgraph *depsgraph)
 
 RenderDisplay::~RenderDisplay()
 {
+  for (auto &entry : eevee_dlss_histories_) {
+    gpu::dlss_feature_free(entry.second.feature);
+  }
   free_gpu_context();
 
   display_update_cb = nullptr;
@@ -83,6 +87,26 @@ RenderDisplay::~RenderDisplay()
   progress_cb = nullptr;
   draw_lock_cb = nullptr;
   test_break_cb = nullptr;
+}
+
+eevee::DLSSHistory &RenderDisplay::eevee_dlss_history_get(const unsigned int scene_uid,
+                                                          const char *layer_name,
+                                                          const char *view_name)
+{
+  return eevee_dlss_histories_[{scene_uid, layer_name, view_name}];
+}
+
+eevee::DLSSHistory *RE_eevee_dlss_history_get(RenderEngine *engine,
+                                              const char *layer_name,
+                                              const char *view_name)
+{
+  if (engine->flag & RE_ENGINE_PREVIEW) {
+    return nullptr;
+  }
+
+  Render &render = *engine->re;
+  return &render.display->eevee_dlss_history_get(
+      render.scene->id.session_uid, layer_name, view_name);
 }
 
 void RenderDisplay::free_gpu_context()

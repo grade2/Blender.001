@@ -728,6 +728,10 @@ void Instance::render_frame(RenderEngine *engine, RenderLayer *render_layer, con
 #endif
   }
 
+  DRW_submission_start();
+  this->film.dlss_finish();
+  DRW_submission_end();
+
   this->film.cryptomatte_sort();
 
   this->render_read_result(render_layer, view_name);

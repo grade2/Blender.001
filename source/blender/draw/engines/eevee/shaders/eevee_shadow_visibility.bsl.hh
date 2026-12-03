@@ -71,13 +71,6 @@ void comp_main([[resource_table]] ViewVisibility &srt,
 
   ObjectBounds bounds = srt.bounds_buf[global_id.x];
 
-  if (bounds.bounding_sphere.w == -3.0f) {
-    for (uint view_id = 0u; view_id < uint(SHADOW_VIEW_MAX); view_id++) {
-      srt.mask_visibility_bit(view_id, global_id);
-    }
-    return;
-  }
-
   if (drw_bounds_are_valid(bounds)) {
     IsectBox box = isect_box_setup(bounds.bounding_corners[0].xyz,
                                    bounds.bounding_corners[1].xyz,

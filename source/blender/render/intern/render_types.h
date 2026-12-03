@@ -12,7 +12,10 @@
 /* exposed internal in render module only! */
 /* ------------------------------------------------------------------------- */
 
+#include <map>
 #include <memory>
+#include <string>
+#include <tuple>
 
 #include "DNA_scene_types.h"
 
@@ -20,6 +23,7 @@
 #include "BLI_threads.hh"
 
 #include "RE_compositor.hh"
+#include "RE_eevee_dlss.hh"
 #include "RE_pipeline.h"
 
 #include "tile_highlight.h"
@@ -188,6 +192,10 @@ struct Render : public BaseRender {
 struct RenderDisplay {
   ~RenderDisplay();
 
+  eevee::DLSSHistory &eevee_dlss_history_get(unsigned int scene_uid,
+                                             const char *layer_name,
+                                             const char *view_name);
+
   void free_gpu_context();
 
   void ensure_system_gpu_context();
@@ -224,6 +232,11 @@ struct RenderDisplay {
    * TODO: replace by a whole draw manager. */
   GHOST_IContext *system_gpu_context = nullptr;
   void *blender_gpu_context = nullptr;
+
+ private:
+  /* Shared by the render job's recursive scene renders, not by separate jobs. */
+  using DLSSHistoryKey = std::tuple<unsigned int, std::string, std::string>;
+  std::map<DLSSHistoryKey, eevee::DLSSHistory> eevee_dlss_histories_;
 };
 
 /* **************** defines ********************* */

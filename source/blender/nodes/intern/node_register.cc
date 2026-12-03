@@ -10,9 +10,6 @@
 #include "NOD_geometry.hh"
 #include "NOD_register.hh"
 #include "NOD_socket.hh"
-#include "NOD_compute.hh"
-#include "NOD_compute_grid.hh"
-#include "NOD_vertex.hh"
 
 #include "BKE_node.hh"
 #include "BKE_node_legacy_types.hh"
@@ -171,8 +168,6 @@ void register_nodes()
 
   register_node_tree_type_geo();
   register_node_tree_type_cmp();
-  register_node_tree_type_vertex();
-  register_node_tree_type_compute();
 
   register_node_type_frame();
   register_node_type_reroute();
@@ -183,12 +178,6 @@ void register_nodes()
 
   register_compositor_nodes();
   register_shader_nodes();
-  register_vertex_nodes();
-  register_compute_nodes();
-  register_compute_value_nodes();
-  register_compute_matrix_nodes();
-  register_compute_grid_nodes();
-  register_node_type_compute_group();
   register_texture_nodes();
   register_geometry_nodes();
   register_function_nodes();

@@ -42,6 +42,8 @@ struct VKRenderGraphSubmitTask {
   VkSemaphore signal_semaphore;
   VkFence signal_fence;
   VKRenderGraphWait *wait_for_submission;
+  VKNativeCommandRecorder native_record;
+  void *native_data;
 };
 
 TimelineValue VKDevice::render_graph_submit(render_graph::VKRenderGraph *render_graph,
@@ -52,7 +54,9 @@ TimelineValue VKDevice::render_graph_submit(render_graph::VKRenderGraph *render_
                                             VkPipelineStageFlags wait_dst_stage_mask,
                                             VkSemaphore wait_semaphore,
                                             VkSemaphore signal_semaphore,
-                                            VkFence signal_fence)
+                                            VkFence signal_fence,
+                                            VKNativeCommandRecorder native_record,
+                                            void *native_data)
 {
   /* Syncing input flags. */
   /* When we wait for completion/submission we must submit to device. */
@@ -60,6 +64,7 @@ TimelineValue VKDevice::render_graph_submit(render_graph::VKRenderGraph *render_
   submit_to_device |= wait_for_submission;
   /* We don't need to wait for submission when waiting for completion. */
   wait_for_submission &= !wait_for_completion;
+  BLI_assert(native_record == nullptr || wait_for_submission);
 
   VKRenderGraphSubmitTask *submit_task = MEM_new<VKRenderGraphSubmitTask>(__func__);
   submit_task->render_graph = render_graph;
@@ -69,6 +74,8 @@ TimelineValue VKDevice::render_graph_submit(render_graph::VKRenderGraph *render_
   submit_task->signal_semaphore = signal_semaphore;
   submit_task->signal_fence = signal_fence;
   submit_task->wait_for_submission = nullptr;
+  submit_task->native_record = native_record;
+  submit_task->native_data = native_data;
 
   VKRenderGraphWait wait_condition{};
   if (wait_for_submission) {
@@ -205,6 +212,9 @@ void VKDevice::submission_runner(VKDevice *device)
     num_nodes += node_handles.size();
 
     if (submit_task->submit_to_device) {
+      if (submit_task->native_record != nullptr) {
+        submit_task->native_record(vk_command_buffer, submit_task->native_data);
+      }
       /* Finalize current command buffer. */
       command_buffer->end_recording();
 

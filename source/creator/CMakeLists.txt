@@ -452,6 +452,16 @@ elseif(APPLE)
   endif()
 endif()
 
+if(WITH_NVIDIA_NGX)
+  # NGX discovers the feature DLL next to Blender; the SDK core is linked statically.
+  add_custom_command(TARGET blender POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${NVIDIA_NGX_RUNTIME}" "$<TARGET_FILE_DIR:blender>/nvngx_dlss.dll"
+    VERBATIM
+  )
+  install(FILES "${NVIDIA_NGX_RUNTIME}" DESTINATION "${TARGETDIR_EXE}")
+endif()
+
 # In most cases this matches `TARGETDIR_VER`, set here unless explicitly defined.
 if(NOT DEFINED TARGETDIR_VER_LIBS)
   set(TARGETDIR_VER_LIBS "${TARGETDIR_VER}")

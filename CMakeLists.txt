@@ -984,6 +984,35 @@ else()
   mark_as_advanced(WITH_VULKAN_BACKEND)
 endif()
 
+# NVIDIA NGX Super Resolution (optional, Windows x64 Vulkan only).
+option(WITH_NVIDIA_NGX "Enable NVIDIA NGX Super Resolution" OFF)
+if(WITH_NVIDIA_NGX)
+  if(NOT WIN32 OR NOT WITH_VULKAN_BACKEND OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+    message(FATAL_ERROR "WITH_NVIDIA_NGX requires Windows x64 and WITH_VULKAN_BACKEND")
+  endif()
+  set(NVIDIA_NGX_ROOT_DIR "" CACHE PATH "NVIDIA DLSS SDK root")
+  find_path(NVIDIA_NGX_INCLUDE_DIR nvsdk_ngx_helpers_vk.h
+    HINTS "${NVIDIA_NGX_ROOT_DIR}/include")
+  find_library(NVIDIA_NGX_LIBRARY nvsdk_ngx_d
+    HINTS "${NVIDIA_NGX_ROOT_DIR}/lib/Windows_x86_64/x64")
+  find_library(NVIDIA_NGX_LIBRARY_DEBUG nvsdk_ngx_d_dbg
+    HINTS "${NVIDIA_NGX_ROOT_DIR}/lib/Windows_x86_64/x64")
+  find_file(NVIDIA_NGX_RUNTIME nvngx_dlss.dll
+    HINTS "${NVIDIA_NGX_ROOT_DIR}/lib/Windows_x86_64/rel")
+  if(NOT NVIDIA_NGX_INCLUDE_DIR OR NOT NVIDIA_NGX_LIBRARY OR
+     NOT NVIDIA_NGX_LIBRARY_DEBUG OR NOT NVIDIA_NGX_RUNTIME)
+    message(FATAL_ERROR "Set NVIDIA_NGX_ROOT_DIR to the extracted NVIDIA DLSS SDK root")
+  endif()
+  add_library(bf::dependencies::optional::nvidia_ngx INTERFACE IMPORTED GLOBAL)
+  target_include_directories(bf::dependencies::optional::nvidia_ngx SYSTEM INTERFACE
+    "${NVIDIA_NGX_INCLUDE_DIR}")
+  target_link_libraries(bf::dependencies::optional::nvidia_ngx INTERFACE
+    optimized "${NVIDIA_NGX_LIBRARY}" debug "${NVIDIA_NGX_LIBRARY_DEBUG}")
+  target_compile_definitions(bf::dependencies::optional::nvidia_ngx INTERFACE WITH_NVIDIA_NGX)
+  mark_as_advanced(NVIDIA_NGX_INCLUDE_DIR NVIDIA_NGX_LIBRARY NVIDIA_NGX_LIBRARY_DEBUG NVIDIA_NGX_RUNTIME)
+endif()
+
 # Metal
 if(APPLE)
   # The Metal backend is unconditionally enabled for Apple devices (Mac, iPad, etc...).

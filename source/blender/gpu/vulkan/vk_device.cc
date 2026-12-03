@@ -33,6 +33,11 @@ static CLG_LogRef LOG = {"gpu.vulkan"};
 
 namespace gpu {
 
+#ifdef WITH_NVIDIA_NGX
+void vk_dlss_device_init(VKDevice &device, bool extensions_enabled);
+void vk_dlss_device_deinit(VKDevice &device);
+#endif
+
 void VKExtensions::log() const
 {
   CLOG_DEBUG(&LOG,
@@ -109,6 +114,9 @@ void VKDevice::deinit()
   }
 
   deinit_submission_thread();
+#ifdef WITH_NVIDIA_NGX
+  vk_dlss_device_deinit(*this);
+#endif
 
   dummy_buffer.free();
   samplers_.free();
@@ -185,6 +193,9 @@ void VKDevice::init(GHOST_IContext *ghost_context)
   orphaned_data.timeline_ = 0;
 
   init_submission_thread();
+#ifdef WITH_NVIDIA_NGX
+  vk_dlss_device_init(*this, handles.ngx_dlss_extensions_enabled);
+#endif
   is_initialized_ = true;
 }
 

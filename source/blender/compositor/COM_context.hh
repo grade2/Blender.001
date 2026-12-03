@@ -33,6 +33,9 @@ class NodesEvalLog;
 
 namespace blender::compositor {
 
+class FrameBufferStore;
+struct ViewportCamera;
+
 /* A bit flag of compositor side effect outputs than can be computed. */
 enum class SideEffectOutputTypes : uint8_t {
   None = 0,
@@ -67,6 +70,12 @@ class Context {
   /* Get the compositing scene. */
   virtual const Scene &get_scene() const = 0;
 
+  /* Camera selected by the host for the Active Camera node. */
+  virtual Object *get_active_camera() const;
+
+  /* Virtual camera for a navigable viewport, if there is one. */
+  virtual const ViewportCamera *get_viewport_camera() const;
+
   /* Returns the domain that the inputs and outputs of the context will be in. */
   virtual Domain get_compositing_domain() const = 0;
 
@@ -75,6 +84,12 @@ class Context {
 
   /* True if the compositor should use GPU acceleration. */
   virtual bool use_gpu() const = 0;
+
+  /* The active host transaction, if this evaluation supports frame history. */
+  virtual FrameBufferStore *frame_buffer_store() const
+  {
+    return nullptr;
+  }
 
   /* Returns the side effect output types that needs to be computed. */
   virtual SideEffectOutputTypes needed_side_effect_output_types() const = 0;

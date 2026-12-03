@@ -43,6 +43,8 @@ class Sampling {
   uint64_t sample_ = 0;
   /** Target sample count. */
   uint64_t sample_count_ = 64;
+  /** Output frame, captured before motion blur evaluates other times. */
+  int render_frame_ = 0;
   /** Number of ring in the web pattern of the jittered Depth of Field. */
   uint64_t dof_ring_count_ = 0;
   /** Number of samples in the web pattern of the jittered Depth of Field. */
