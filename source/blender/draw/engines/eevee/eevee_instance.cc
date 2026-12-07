@@ -386,7 +386,6 @@ void Instance::begin_sync()
 
   depth_of_field.sync();
   raytracing.sync();
-  world_irradiance.begin_sync();
   motion_blur.sync();
   hiz_buffer.sync();
   main_view.sync();
@@ -444,12 +443,10 @@ void Instance::object_sync(ObjectRef &ob_ref, Manager & /*manager*/)
     switch (ob->type) {
       case OB_LAMP:
         lights.sync_light(ob_ref);
-        world_irradiance.sync_light(ob_ref);
         break;
       case OB_MESH:
         if (!sync.sync_sculpt(ob_ref)) {
           sync.sync_mesh(ob_ref);
-          world_irradiance.sync_mesh(ob_ref);
         }
         break;
       case OB_POINTCLOUD:
@@ -593,7 +590,6 @@ void Instance::render_sample()
     film.update_sample_table();
     uniform_data.push_update();
 
-    world_irradiance.update();
     capture_view.render_world();
     lookdev.rotate_world();
     capture_view.render_probes();

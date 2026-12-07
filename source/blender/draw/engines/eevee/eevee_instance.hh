@@ -46,7 +46,6 @@
 #include "eevee_motion_blur.hh"
 #include "eevee_pipeline.hh"
 #include "eevee_raytrace.hh"
-#include "eevee_world_irradiance.hh"
 #include "eevee_renderbuffers.hh"
 #include "eevee_sampling.hh"
 #include "eevee_shader.hh"
@@ -120,7 +119,6 @@ class Instance : public DrawEngine {
   LightModule lights;
   AmbientOcclusion ambient_occlusion;
   RayTraceModule raytracing;
-  WorldIrradiance world_irradiance;
   VelocityModule velocity;
   MotionBlurModule motion_blur;
   DepthOfField depth_of_field;
@@ -209,7 +207,6 @@ class Instance : public DrawEngine {
         lights(*this),
         ambient_occlusion(*this, uniform_data.data.ao),
         raytracing(*this, uniform_data.raytrace),
-        world_irradiance(*this),
         velocity(*this),
         motion_blur(*this),
         depth_of_field(*this),

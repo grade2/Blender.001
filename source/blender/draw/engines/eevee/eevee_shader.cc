@@ -1089,13 +1089,6 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
                        geometry_type_has_surface(geometry_type);
   info.compilation_constant(gpu::shader::Type::bool_t, "use_ibl", use_ibl);
 
-  const bool use_world_irradiance = GPU_material_flag_get(gpumat, GPU_MATFLAG_WORLD_IRRADIANCE) &&
-                                    ELEM(pipeline_type, MAT_PIPE_DEFERRED, MAT_PIPE_FORWARD) &&
-                                    geometry_type_has_surface(geometry_type) &&
-                                    GPU_ray_query_support();
-  info.compilation_constant(
-      gpu::shader::Type::bool_t, "use_world_irradiance", use_world_irradiance);
-
   const bool use_additional_data = GPU_material_flag_get(gpumat, GPU_MATFLAG_REFRACT) ||
                                    GPU_material_flag_get(gpumat, GPU_MATFLAG_SUBSURFACE) ||
                                    GPU_material_flag_get(gpumat, GPU_MATFLAG_TRANSLUCENT);

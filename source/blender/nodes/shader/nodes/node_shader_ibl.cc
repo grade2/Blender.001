@@ -25,10 +25,6 @@ template<bool Reflection> static void node_declare(NodeDeclarationBuilder &b)
         .subtype(PROP_FACTOR);
   }
   b.add_output<decl::Color>("Color"_ustr);
-  if constexpr (!Reflection) {
-    b.add_output<decl::Color>("World Diffuse"_ustr)
-        .description("Sample the world irradiance cache without applying surface color");
-  }
 }
 
 template<bool Reflection>
@@ -53,15 +49,6 @@ static int node_gpu(GPUMaterial *mat, bNode *node, bNodeExecData *, GPUNodeStack
     {
       return false;
     }
-  }
-  if (out[1].hasoutput) {
-    GPU_material_flag_set(mat, GPU_MATFLAG_WORLD_IRRADIANCE);
-    return GPU_link(mat,
-                    "node_ibl_world_diffuse",
-                    in[0].link,
-                    GPU_kernel_globals(),
-                    GPU_shading_data(),
-                    &out[1].link);
   }
   return true;
 }

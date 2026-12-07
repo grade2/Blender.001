@@ -35,7 +35,6 @@ struct PipelineConstants {
   [[compilation_constant]] bool is_occupancy_pipe;
   [[compilation_constant]] bool use_forward_lighting;
   [[compilation_constant]] bool use_ibl;
-  [[compilation_constant]] bool use_world_irradiance;
   [[compilation_constant]] bool use_probe_resources;
   [[compilation_constant]] bool use_multi_viewport;
   [[compilation_constant]] bool use_barycentric;

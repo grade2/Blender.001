@@ -9,7 +9,6 @@ Run with system Python against an NGX-enabled Blender on a supported NVIDIA GPU:
 """
 
 import argparse
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -22,7 +21,7 @@ CASES = ('rr_enabled', 'rr_default', 'dlss_disabled', 'rr_screen')
 RR_FRAMES = {'rr_enabled': [1, 2, 3], 'rr_screen': [1, 2]}
 
 
-def render_patch(scene, path, *, name='receiver', center=(0.5, 0.5)):
+def render_patch(scene, path, *, name='emitter', center=(0.5, 0.5)):
     import bpy
     import numpy as np
 
@@ -54,61 +53,99 @@ def check_rr_setting(scene):
     assert eevee.use_dlss_ray_reconstruction is False, 'Ray Reconstruction must default to disabled'
 
 
-def check_rr_screen(scene, directory):
+def add_surface_material(obj, shader_type, **inputs):
+    import bpy
+
+    material = bpy.data.materials.new(obj.name)
+    tree = material.node_tree
+    tree.nodes.clear()
+    shader = tree.nodes.new(shader_type)
+    for name, value in inputs.items():
+        shader.inputs[name].default_value = value
+    output = tree.nodes.new('ShaderNodeOutputMaterial')
+    tree.links.new(shader.outputs[0], output.inputs['Surface'])
+    obj.data.materials.append(material)
+
+
+def make_scene():
+    import bpy
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.engine = 'BLENDER_EEVEE'
+    scene.eevee.taa_render_samples = 8
+    scene.eevee.use_raytracing = False
+    scene.render.resolution_x, scene.render.resolution_y = EXTENT
+    scene.render.resolution_percentage = 100
+    scene.render.film_transparent = False
+    scene.render.use_compositing = False
+    scene.render.use_sequencer = False
+    scene.render.image_settings.file_format = 'OPEN_EXR'
+    scene.render.image_settings.color_mode = 'RGBA'
+    scene.render.image_settings.color_depth = '32'
+    scene.world = bpy.data.worlds.new('Black world')
+    scene.world.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.0
+
+    bpy.ops.object.camera_add(location=(0, 0, 6))
+    scene.camera = bpy.context.object
+    scene.camera.data.type = 'ORTHO'
+    scene.camera.data.ortho_scale = 1.75 * EXTENT[0] / EXTENT[1]
+    bpy.ops.mesh.primitive_plane_add(size=1.5)
+    surface = bpy.context.object
+    surface.name = 'Diffuse receiver'
+    return scene, surface
+
+
+def check_rr_screen(scene, surface, directory):
+    import math
+
     import bpy
     from bpy_extras.object_utils import world_to_camera_view
-    from eevee_world_irradiance import add_reflection_control, assert_black
 
-    scene.eevee.use_world_diffuse = False
+    add_surface_material(surface, 'ShaderNodeBsdfDiffuse')
     scene.eevee.use_raytracing = True
     scene.eevee.ray_tracing_method = 'SCREEN'
     scene.eevee.use_fast_gi = False
     scene.eevee.ray_tracing_options.resolution_scale = '1'
-    # Keep the vertical framing of the square fixture in the widescreen render.
-    scene.camera.data.ortho_scale *= EXTENT[0] / EXTENT[1]
-    add_reflection_control()
+    # Tilt the mirror to reflect the green emitter into an otherwise dark patch.
+    bpy.ops.mesh.primitive_plane_add(size=0.4, location=(-0.45, -0.55, 0.15), rotation=(0, math.pi / 6, 0))
+    mirror = bpy.context.object
+    mirror.name = 'Screen-traced mirror'
+    add_surface_material(mirror, 'ShaderNodeBsdfGlossy', Roughness=0.0)
+    bpy.ops.mesh.primitive_cube_add(size=2, location=(0.25, -0.55, 0.44))
+    target = bpy.context.object
+    target.name = 'Onscreen reflection target'
+    target.scale = (0.24, 0.20, 0.10)
+    add_surface_material(target, 'ShaderNodeEmission', Color=(0.0, 1.0, 0.0, 1.0), Strength=4.0)
     bpy.context.view_layer.update()
-    mirror = bpy.data.objects['Screen-traced mirror']
     center = world_to_camera_view(scene, scene.camera, mirror.matrix_world.translation)
     green = render_patch(scene, directory / 'rr_screen_on.exr', name='mirror', center=center)
     assert green[1] > 0.1 and max(abs(green[0]), abs(green[2])) < 0.1 * green[1], (
-        f'Expected a green screen-traced reflection with RR enabled and World Diffuse off, got {green}'
+        f'Expected a green screen-traced reflection with RR enabled, got {green}'
     )
 
     scene.frame_set(2)
     scene.eevee.use_raytracing = False
     dark = render_patch(scene, directory / 'rr_screen_off.exr', name='mirror', center=center)
-    assert_black('Mirror with screen tracing disabled and RR enabled', dark)
+    assert max(map(abs, dark)) < 1e-4, f'Expected a black mirror with screen tracing disabled, got {dark}'
 
 
 def render_worker(directory, case):
     import bpy
 
-    # Blender's --python does not add the script's directory to the import path.
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from eevee_world_irradiance import add_surface_material, assert_black, assert_red, make_scene
-
-    scene, _, blocker, emitter = make_scene(legacy=False)
+    scene, surface = make_scene()
     check_rr_setting(scene)
-    scene.render.resolution_x, scene.render.resolution_y = EXTENT
-    scene.render.film_transparent = False
-    scene.render.use_compositing = False
-    scene.render.use_sequencer = False
     scene.eevee.use_dlss_render = case != 'dlss_disabled'
     scene.eevee.dlss_render_quality = 'QUALITY'
     scene.frame_set(1)
     if case != 'rr_default':
         scene.eevee.use_dlss_ray_reconstruction = True
     if case == 'rr_screen':
-        check_rr_screen(scene, directory)
+        check_rr_screen(scene, surface, directory)
         return
 
-    scene.eevee.use_world_diffuse = True
-
-    add_surface_material(emitter, 'ShaderNodeEmission', Color=(1.0, 0.0, 0.0, 1.0), Strength=8.0)
-    add_surface_material(blocker, 'ShaderNodeBsdfDiffuse', Color=(0.0, 0.0, 0.0, 1.0))
-    assert all(not obj.keys() for obj in scene.objects), 'Expected ordinary, untagged scene objects'
-    blocker.hide_render = True
+    surface.name = 'HDR emitter'
+    add_surface_material(surface, 'ShaderNodeEmission', Color=(1.0, 0.0, 0.0, 1.0), Strength=8.0)
     if case == 'rr_enabled':
         # Render the reloaded file to exercise the persisted opt-in.
         blend_path = str(directory / 'rr_enabled.blend')
@@ -117,17 +154,14 @@ def render_worker(directory, case):
         assert bpy.ops.wm.open_mainfile(filepath=blend_path) == {'FINISHED'}
         scene = bpy.context.scene
         assert scene.eevee.use_dlss_ray_reconstruction is True, 'Ray Reconstruction did not survive reload'
-        blocker = scene.objects['Offscreen blocker']
-    assert_red(case, render_patch(scene, directory / f'{case}.exr'))
 
-    if case == 'rr_enabled':
-        scene.frame_set(2)
-        scene.eevee.use_world_diffuse = False
-        assert_black('World Diffuse disabled', render_patch(scene, directory / 'world_diffuse_disabled.exr'))
-        scene.frame_set(3)
-        scene.eevee.use_world_diffuse = True
-        blocker.hide_render = False
-        assert_black('Untagged opaque blocker', render_patch(scene, directory / 'world_diffuse_blocked.exr'))
+    for frame in RR_FRAMES.get(case, [1]):
+        scene.frame_set(frame)
+        label = case if frame == 1 else f'{case}_{frame:04}'
+        rgb = render_patch(scene, directory / f'{label}.exr')
+        assert rgb[0] > 1.0 and max(abs(rgb[1]), abs(rgb[2])) < 0.1 * rgb[0], (
+            f'{label}: expected red HDR emission, got {rgb}'
+        )
 
 
 def check_evidence(case, log_path):
@@ -148,8 +182,6 @@ def check_evidence(case, log_path):
 
 
 def main():
-    from eevee_world_irradiance import ENV_VAR as LEGACY_WORLD_IRRADIANCE_ENV
-
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--blender', type=Path, required=True, help='Path to NGX-enabled Blender')
     parser.add_argument('--output-dir', type=Path, required=True, help='New directory for render artifacts and Blender logs')
@@ -164,13 +196,11 @@ def main():
         '--python-exit-code', '1', '--python', str(Path(__file__).resolve()),
         '--', '--render-worker', str(directory),
     ]
-    env = os.environ.copy()
-    env.pop(LEGACY_WORLD_IRRADIANCE_ENV, None)
     for case in CASES:
         log_path = directory / f'{case}.log'
         try:
             with log_path.open('wb') as log_file:
-                subprocess.run([*command, case], env=env, stdout=log_file, stderr=subprocess.STDOUT,
+                subprocess.run([*command, case], stdout=log_file, stderr=subprocess.STDOUT,
                                timeout=args.timeout, check=True)
             check_evidence(case, log_path)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
@@ -178,13 +208,13 @@ def main():
     red = {}
     for case in ('rr_enabled', 'rr_default', 'dlss_disabled'):
         log = (directory / f'{case}.log').read_text(encoding='utf-8', errors='replace')
-        match = re.search(rf'{case}: mean receiver RGB = \(([^,]+),', log)
+        match = re.search(rf'{case}: mean emitter RGB = \(([^,]+),', log)
         if match is None:
-            raise RuntimeError(f'{case}: missing receiver RGB evidence')
+            raise RuntimeError(f'{case}: missing emitter RGB evidence')
         red[case] = float(match[1])
     reference = red['dlss_disabled']
-    if not 0.8 * reference <= red['rr_enabled'] <= 1.2 * reference:
-        raise RuntimeError(f'RR did not preserve indirect HDR brightness: {red}')
+    if any(not 0.8 * reference <= value <= 1.2 * reference for value in red.values()):
+        raise RuntimeError(f'DLSS did not preserve HDR emission brightness: {red}')
     print(f'Passed: no DLSS RR evaluations when RR is left at its scene default or DLSS render is disabled.\n'
           f'Blender logs and render artifacts: {directory}')
 

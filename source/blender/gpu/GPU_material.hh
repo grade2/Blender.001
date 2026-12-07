@@ -113,9 +113,6 @@ enum eGPUMaterialFlag {
   /* Signals that the material samples light probes during surface evaluation. */
   GPU_MATFLAG_IBL = (1 << 27),
 
-  /* Signals that the material samples the world irradiance cache. */
-  GPU_MATFLAG_WORLD_IRRADIANCE = (1 << 28),
-
   /* Tells the render engine the material was just compiled or updated. */
   GPU_MATFLAG_UPDATED = (1 << 29),
 };
