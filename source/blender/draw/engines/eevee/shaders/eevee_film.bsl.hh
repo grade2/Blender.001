@@ -1460,6 +1460,7 @@ struct DLSSPrepare {
   [[image(2, read_write, SFLOAT_32_32_32_32)]] image2D sum_color;
   [[image(3, write, SFLOAT_16_16_16_16)]] image2D out_color;
   [[push_constant]] const float sample_weight;
+  [[push_constant]] const bool linear_depth;
 };
 
 [[compute, local_size(FILM_GROUP_SIZE, FILM_GROUP_SIZE)]]
@@ -1484,7 +1485,8 @@ void dlss_prepare([[resource_table]] DLSSPrepare &res,
   }
   imageStore(res.sum_color, texel, color);
   imageStore(res.out_color, texel, color);
-  imageStore(res.out_depth, texel, float4(depth));
+  float guide_depth = res.linear_depth ? -res.views.get(0).depth_screen_to_view(depth) : depth;
+  imageStore(res.out_depth, texel, float4(guide_depth));
   imageStore(res.out_motion, texel, float4(motion, 0.0f, 0.0f));
 }
 

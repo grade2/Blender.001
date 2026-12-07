@@ -18,15 +18,17 @@ import traceback
 
 
 INITIAL, MOVED, DISABLED, REENABLED = range(1, 5)
-EVALUATION = re.compile(r'DLSS viewport evaluated (\d+)x(\d+) -> (\d+)x(\d+) \(frame (\d+), reset ([01])\)')
+EVALUATION = re.compile(r'DLSS(?: RR)? viewport evaluated (\d+)x(\d+) -> (\d+)x(\d+) \(frame (\d+), reset ([01])\)')
 
 
-def evaluations(log_path):
+def evaluations(log_path, ray_reconstruction):
     log = log_path.read_text(encoding='utf-8', errors='replace')
-    return [tuple(map(int, match.groups())) for match in EVALUATION.finditer(log)]
+    marker = "DLSS RR viewport" if ray_reconstruction else "DLSS viewport"
+    return [tuple(map(int, match.groups())) for match in EVALUATION.finditer(log)
+            if match[0].startswith(marker)]
 
 
-def viewport_worker(log_path):
+def viewport_worker(log_path, ray_reconstruction):
     import bpy
 
     window = bpy.context.window
@@ -51,6 +53,8 @@ def viewport_worker(log_path):
             scene.eevee.dlss_viewport_quality = 'QUALITY'
             scene.eevee.use_dlss_render = False
             scene.eevee.use_dlss_viewport = True
+            if ray_reconstruction:
+                scene.eevee.use_dlss_ray_reconstruction = True
             scene.frame_set(INITIAL)
             space.region_3d.view_perspective = 'CAMERA'
             space.shading.type = 'RENDERED'
@@ -61,7 +65,7 @@ def viewport_worker(log_path):
                 scene.eevee.use_dlss_viewport = True
                 scene.frame_set(REENABLED)
                 stage = REENABLED
-        elif any(sample[4] == stage for sample in evaluations(log_path)):
+        elif any(sample[4] == stage for sample in evaluations(log_path, ray_reconstruction)):
             if stage == INITIAL:
                 scene.camera.location.x += 0.25
                 scene.frame_set(MOVED)
@@ -92,14 +96,14 @@ def viewport_worker(log_path):
     bpy.app.timers.register(tick, first_interval=0.1)
 
 
-def check_evidence(log_path, worker_log_path):
+def check_evidence(log_path, worker_log_path, ray_reconstruction):
     worker_log = worker_log_path.read_text(encoding='utf-8', errors='replace')
     if ('DLSS disabled: observed viewport redraws' not in worker_log or
             'DLSS viewport worker finished' not in worker_log):
         raise RuntimeError('Viewport worker did not complete each test phase')
 
     first_resets = {}
-    for width, height, out_width, out_height, frame, reset in evaluations(log_path):
+    for width, height, out_width, out_height, frame, reset in evaluations(log_path, ray_reconstruction):
         if not (0 < width < out_width and 0 < height < out_height):
             raise RuntimeError(f'Invalid DLSS extent on frame {frame}: {width}x{height} -> {out_width}x{out_height}')
         first_resets.setdefault(frame, reset)
@@ -115,6 +119,7 @@ def main():
     parser.add_argument('--blender', type=Path, required=True, help='Path to NGX-enabled Blender')
     parser.add_argument('--output-dir', type=Path, required=True, help='New directory for Blender logs')
     parser.add_argument('--timeout', type=float, default=180, help='Blender timeout in seconds')
+    parser.add_argument('--ray-reconstruction', action='store_true')
     args = parser.parse_args()
     blender = args.blender.resolve(strict=True)
     directory = args.output_dir.resolve()
@@ -126,12 +131,12 @@ def main():
         '--gpu-backend', 'vulkan', '--debug-gpu-backend-no-fallback',
         '--log', 'eevee', '--log-level', 'debug', '--log-file', str(log_path),
         '--python-exit-code', '1', '--python', str(Path(__file__).resolve()),
-        '--', '--viewport-worker', str(log_path),
+        '--', '--viewport-worker', str(log_path), str(int(args.ray_reconstruction)),
     ]
     try:
         with worker_log_path.open('wb') as worker_log:
             subprocess.run(command, stdout=worker_log, stderr=subprocess.STDOUT, timeout=args.timeout, check=True)
-        check_evidence(log_path, worker_log_path)
+        check_evidence(log_path, worker_log_path, args.ray_reconstruction)
     except subprocess.TimeoutExpired as error:
         raise SystemExit(
             f'Viewport worker timed out after {args.timeout:g}s waiting for DLSS or a viewport redraw.\n'
@@ -143,7 +148,7 @@ def main():
 
 
 if __name__ == '__main__':
-    if sys.argv[-2:-1] == ['--viewport-worker']:
-        viewport_worker(Path(sys.argv[-1]))
+    if sys.argv[-3:-2] == ['--viewport-worker']:
+        viewport_worker(Path(sys.argv[-2]), sys.argv[-1] == '1')
     else:
         main()

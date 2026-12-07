@@ -577,6 +577,9 @@ void ForwardPipeline::transparent_add(const Object *ob,
     PassMain::Sub *pass = &transparent_ps_.sub(GPU_material_get_name(gpumat), sorting_value);
     pass->state_set(prepass_state);
     pass->material_set(*inst_.manager, gpumat, true, inst_.anisotropic_filtering);
+    if (GPU_material_flag_get(gpumat, GPU_MATFLAG_WORLD_IRRADIANCE)) {
+      inst_.world_irradiance.bind_resources(*pass);
+    }
     if (bind_previous_layer) {
       pass->bind_texture(HIZ_PREVIOUS_LAYER_TEX_SLOT, &inst_.hiz_buffer.back.ref_tx_);
       pass->bind_texture(RADIANCE_PREVIOUS_LAYER_TEX_SLOT, &inst_.render_buffers.combined_tx);
@@ -594,6 +597,9 @@ void ForwardPipeline::transparent_add(const Object *ob,
     PassMain::Sub *pass = &transparent_ps_.sub(GPU_material_get_name(gpumat), sorting_value);
     pass->state_set(material_state);
     pass->material_set(*inst_.manager, gpumat, true, inst_.anisotropic_filtering);
+    if (GPU_material_flag_get(gpumat, GPU_MATFLAG_WORLD_IRRADIANCE)) {
+      inst_.world_irradiance.bind_resources(*pass);
+    }
     if (bind_previous_layer) {
       pass->bind_texture(HIZ_PREVIOUS_LAYER_TEX_SLOT, &inst_.hiz_buffer.back.ref_tx_);
       pass->bind_texture(RADIANCE_PREVIOUS_LAYER_TEX_SLOT, &inst_.render_buffers.combined_tx);
@@ -1190,6 +1196,9 @@ gpu::Texture *DeferredLayer::render(View &render_view,
     /* We skip writing the radiance during the combine pass. Do a simple fast copy. */
     GPU_texture_copy(radiance_feedback_tx_, rb.combined_tx);
   }
+
+  /* Keep the experimental diffuse bounce out of screen-trace feedback. */
+  inst_.world_irradiance.resolve(render_view);
 
   indirect_result_.release();
   direct_radiance_txs_.release();

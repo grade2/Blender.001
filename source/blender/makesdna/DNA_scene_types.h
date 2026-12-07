@@ -2704,6 +2704,7 @@ enum eSceneEEVEE_Flag : int {
   SCE_EEVEE_FAST_GI_ENABLED = (1 << 28),
   SCE_EEVEE_DLSS_VIEWPORT = (1 << 29),
   SCE_EEVEE_DLSS_RENDER = (1 << 30),
+  SCE_EEVEE_WORLD_DIFFUSE = (1 << 31),
 };
 ENUM_OPERATORS(eSceneEEVEE_Flag)
 
@@ -2792,7 +2793,8 @@ struct SceneEEVEE {
   float time_limit = 0.0f;
   eSceneEEVEE_DLSSQuality dlss_viewport_quality = SCE_EEVEE_DLSS_QUALITY;
   eSceneEEVEE_DLSSQuality dlss_render_quality = SCE_EEVEE_DLSS_QUALITY;
-  char _pad2[10] = {};
+  char use_dlss_ray_reconstruction = 0;
+  char _pad2[9] = {};
 };
 
 struct SceneGpencil {

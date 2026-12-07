@@ -460,6 +460,14 @@ if(WITH_NVIDIA_NGX)
     VERBATIM
   )
   install(FILES "${NVIDIA_NGX_RUNTIME}" DESTINATION "${TARGETDIR_EXE}")
+  if(NVIDIA_NGX_RR_FOUND)
+    add_custom_command(TARGET blender POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${NVIDIA_NGX_RR_RUNTIME}" "$<TARGET_FILE_DIR:blender>/nvngx_dlssd.dll"
+      VERBATIM
+    )
+    install(FILES "${NVIDIA_NGX_RR_RUNTIME}" DESTINATION "${TARGETDIR_EXE}")
+  endif()
 endif()
 
 # In most cases this matches `TARGETDIR_VER`, set here unless explicitly defined.

@@ -12,6 +12,8 @@
  * Input needs to be jittered so that the filter converges to the right result.
  */
 
+#include <cstdlib>
+
 #include "BLI_hash_c.hh"
 #include "BLI_rect.hh"
 #include "BLI_set.hh"
@@ -959,6 +961,7 @@ Film::~Film()
 void Film::dlss_init(const int2 &output_extent)
 {
   data_.use_dlss_resolution = false;
+  rr_enabled_ = false;
   if (inst_.is_baking()) {
     return;
   }
@@ -1016,10 +1019,14 @@ void Film::dlss_init(const int2 &output_extent)
   else if (quality_setting == SCE_EEVEE_DLSS_PERFORMANCE) {
     quality = gpu::DLSSQuality::Performance;
   }
-  if (history->output_extent != output_extent || history->quality != quality_setting) {
+  const bool use_rr = scene.eevee.use_dlss_ray_reconstruction != 0;
+  if (history->output_extent != output_extent || history->quality != quality_setting ||
+      history->ray_reconstruction != use_rr)
+  {
     clear();
     history->output_extent = output_extent;
     history->quality = quality_setting;
+    history->ray_reconstruction = use_rr;
   }
   if (history->failed) {
     fallback("initialization or evaluation failed; change quality to retry");
@@ -1027,14 +1034,20 @@ void Film::dlss_init(const int2 &output_extent)
   }
   if (!history->feature) {
     int2 extent;
-    if (!gpu::dlss_supported() || !gpu::dlss_optimal_size(output_extent, quality, extent) ||
+    const bool supported = use_rr ? gpu::dlss_rr_supported() &&
+                                        gpu::dlss_rr_optimal_size(output_extent, quality, extent) :
+                                    gpu::dlss_supported() &&
+                                        gpu::dlss_optimal_size(output_extent, quality, extent);
+    if (!supported ||
         math::reduce_min(extent) <= 0 || extent == output_extent ||
         extent.x > output_extent.x || extent.y > output_extent.y)
     {
-      fallback("NGX Vulkan Super Resolution or the selected resolution is unavailable");
+      fallback(use_rr ? "NGX Vulkan Ray Reconstruction or selected resolution is unavailable" :
+                        "NGX Vulkan Super Resolution or selected resolution is unavailable");
       return;
     }
-    history->feature = gpu::dlss_feature_create(extent, output_extent, quality);
+    history->feature = use_rr ? gpu::dlss_rr_feature_create(extent, output_extent, quality) :
+                                gpu::dlss_feature_create(extent, output_extent, quality);
     if (!history->feature) {
       history->failed = true;
       fallback("NGX feature creation failed");
@@ -1050,6 +1063,7 @@ void Film::dlss_init(const int2 &output_extent)
                 (!consecutive && (!viewport || history->frame != frame));
   history->camera = inst_.camera_orig_object;
 
+  rr_enabled_ = use_rr;
   data_.use_dlss_resolution = true;
   data_.scaling_factor = 1;
   data_.render_extent = history->render_extent;
@@ -1062,6 +1076,30 @@ void Film::dlss_init(const int2 &output_extent)
   dlss_depth_tx_.ensure_2d(TextureFormat::SFLOAT_32, history->render_extent);
   dlss_motion_tx_.ensure_2d(TextureFormat::SFLOAT_16_16, history->render_extent);
   dlss_output_tx_.ensure_2d(TextureFormat::SFLOAT_16_16_16_16, output_extent);
+}
+
+void Film::rr_capture_guides(View &main_view)
+{
+  if (!rr_enabled_) {
+    return;
+  }
+  using gpu::TextureFormat;
+  const int2 extent = data_.render_extent;
+  rr_normal_roughness_tx_.ensure_2d(TextureFormat::SFLOAT_16_16_16_16, extent);
+  rr_diffuse_albedo_tx_.ensure_2d(TextureFormat::SFLOAT_16_16_16_16, extent);
+  rr_specular_albedo_tx_.ensure_2d(TextureFormat::SFLOAT_16_16_16_16, extent);
+  rr_world_to_view_ = main_view.viewmat();
+  rr_view_to_clip_ = main_view.winmat();
+
+  PassSimple pass("Film.RR.Guides");
+  pass.shader_set(inst_.shaders.static_shader_get(FILM_RR_GUIDES));
+  inst_.gbuffer.bind_resources(pass);
+  pass.bind_image("normal_roughness", &rr_normal_roughness_tx_);
+  pass.bind_image("diffuse_albedo", &rr_diffuse_albedo_tx_);
+  pass.bind_image("specular_albedo", &rr_specular_albedo_tx_);
+  pass.barrier(GPU_BARRIER_TEXTURE_FETCH | GPU_BARRIER_SHADER_IMAGE_ACCESS);
+  pass.dispatch(int3(math::divide_ceil(extent, int2(FILM_GROUP_SIZE)), 1));
+  inst_.manager->submit(pass, main_view);
 }
 
 void Film::dlss_prepare(View &view)
@@ -1084,6 +1122,7 @@ void Film::dlss_prepare(View &view)
   pass.bind_image("sum_color", &dlss_color_sum_tx_);
   pass.bind_image("out_color", &dlss_color_tx_);
   pass.push_constant("sample_weight", dlss_sample_weight_);
+  pass.push_constant("linear_depth", rr_enabled_);
   pass.barrier(GPU_BARRIER_TEXTURE_FETCH | GPU_BARRIER_SHADER_IMAGE_ACCESS);
   pass.dispatch(int3(math::divide_ceil(data_.render_extent, int2(FILM_GROUP_SIZE)), 1));
   inst_.manager->submit(pass, view);
@@ -1101,7 +1140,16 @@ void Film::dlss_resolve()
                              dlss_output_tx_,
                              data_.subpixel_offset,
                              dlss_reset_};
-  if (!gpu::dlss_evaluate(history.feature, frame)) {
+  const bool success = rr_enabled_ ?
+                           gpu::dlss_rr_evaluate(history.feature,
+                                                 {frame,
+                                                  rr_normal_roughness_tx_,
+                                                  rr_diffuse_albedo_tx_,
+                                                  rr_specular_albedo_tx_,
+                                                  rr_world_to_view_,
+                                                  rr_view_to_clip_}) :
+                           gpu::dlss_evaluate(history.feature, frame);
+  if (!success) {
     history.failed = true;
     data_.use_history = false;
     CLOG_WARN(&Instance::log, "DLSS evaluation failed; using the spatially resolved EEVEE result");
@@ -1111,7 +1159,8 @@ void Film::dlss_resolve()
     return;
   }
   CLOG_DEBUG(&Instance::log,
-             "DLSS %s evaluated %dx%d -> %dx%d (frame %d, reset %d)",
+             "DLSS%s %s evaluated %dx%d -> %dx%d (frame %d, reset %d)",
+             rr_enabled_ ? " RR" : "",
              inst_.is_viewport() ? "viewport" : "render",
              data_.render_extent.x,
              data_.render_extent.y,

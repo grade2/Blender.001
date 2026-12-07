@@ -211,8 +211,10 @@ static void node_register_common(bke::bNodeType &ntype)
 {
   ntype.initfunc = node_init;
   ntype.draw_buttons = node_draw_buttons;
-  bke::node_type_storage(
-      ntype, "NodeCompositorFrameBuffer", node_free_standard_storage, node_copy_standard_storage);
+  bke::node_type_storage(ntype,
+                         "NodeCompositorFrameBuffer",
+                         node_free_standard_storage<NodeCompositorFrameBuffer>,
+                         node_copy_standard_storage<NodeCompositorFrameBuffer>);
   bke::node_register_type(ntype);
 }
 

@@ -118,6 +118,7 @@ set(SRC
   engines/eevee/eevee_pipeline.cc
   engines/eevee/eevee_precompute.cc
   engines/eevee/eevee_raytrace.cc
+  engines/eevee/eevee_world_irradiance.cc
   engines/eevee/eevee_renderbuffers.cc
   engines/eevee/eevee_sampling.cc
   engines/eevee/eevee_shader.cc
@@ -219,6 +220,7 @@ set(SRC
   engines/eevee/eevee_pipeline.hh
   engines/eevee/eevee_precompute.hh
   engines/eevee/eevee_raytrace.hh
+  engines/eevee/eevee_world_irradiance.hh
   engines/eevee/eevee_renderbuffers.hh
   engines/eevee/eevee_sampling.hh
   engines/eevee/eevee_shader.hh
@@ -417,6 +419,7 @@ set(SHADER_SRC_EEVEE
   engines/eevee/shaders/eevee_depth_of_field_tiles.bsl.hh
   engines/eevee/shaders/eevee_fast_gi.bsl.hh
   engines/eevee/shaders/eevee_film.bsl.hh
+  engines/eevee/shaders/eevee_rr_guides.bsl.hh
   engines/eevee/shaders/eevee_filter.bsl.hh
   engines/eevee/shaders/eevee_forward_lib.bsl.hh
   engines/eevee/shaders/eevee_forward_resolve.bsl.hh
@@ -515,6 +518,8 @@ set(SHADER_SRC_EEVEE
   engines/eevee/shaders/eevee_velocity.bsl.hh
   engines/eevee/shaders/eevee_volume.bsl.hh
   engines/eevee/shaders/eevee_volume_lib.bsl.hh
+  engines/eevee/shaders/eevee_world_irradiance.bsl.hh
+  engines/eevee/shaders/eevee_world_irradiance_query.bsl.hh
 
   engines/eevee/eevee_camera_shared.hh
   engines/eevee/eevee_debug_shared.hh

@@ -8738,6 +8738,16 @@ static void rna_def_scene_eevee(BlenderRNA *brna)
   RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
   RNA_def_property_update(prop, NC_SCENE | ND_RENDER_OPTIONS, nullptr);
 
+  prop = RNA_def_property(srna, "use_dlss_ray_reconstruction", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "use_dlss_ray_reconstruction", 0);
+  RNA_def_property_ui_text(prop,
+                           "Ray Reconstruction",
+                           "Use NVIDIA DLSS Ray Reconstruction wherever DLSS is enabled "
+                           "(requires a supported NVIDIA Vulkan device)");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
+  RNA_def_property_update(prop, NC_SCENE | ND_RENDER_OPTIONS, nullptr);
+
   prop = RNA_def_property(srna, "ray_tracing_method", PROP_ENUM, PROP_NONE);
   RNA_def_property_enum_items(prop, ray_tracing_method_items);
   RNA_def_property_ui_text(
@@ -9113,6 +9123,13 @@ static void rna_def_scene_eevee(BlenderRNA *brna)
   /* Reuse the same property as legacy EEVEE for compatibility. */
   RNA_def_property_boolean_sdna(prop, nullptr, "flag", SCE_EEVEE_SSR_ENABLED);
   RNA_def_property_ui_text(prop, "Use Ray-Tracing", "Enable the ray-tracing module");
+  RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
+  RNA_def_property_update(prop, NC_SCENE | ND_RENDER_OPTIONS, nullptr);
+
+  prop = RNA_def_property(srna, "use_world_diffuse", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "flag", SCE_EEVEE_WORLD_DIFFUSE);
+  RNA_def_property_ui_text(
+      prop, "World-Space Diffuse", "Trace diffuse indirect lighting against world-space geometry");
   RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
   RNA_def_property_update(prop, NC_SCENE | ND_RENDER_OPTIONS, nullptr);
 

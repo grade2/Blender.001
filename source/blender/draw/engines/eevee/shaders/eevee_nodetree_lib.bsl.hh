@@ -27,6 +27,7 @@
 #include "eevee_shadow.bsl.hh"
 #include "eevee_uniform.bsl.hh"
 #include "eevee_utility_tx.bsl.hh"
+#include "eevee_world_irradiance_query.bsl.hh"
 #include "gpu_shader_codegen_lib.glsl"
 #include "gpu_shader_math_base.bsl.hh"
 #include "gpu_shader_sampling.bsl.hh"
@@ -165,6 +166,8 @@ struct KernelGlobals {
   [[resource_table]] [[condition(use_forward_lighting)]] eevee::LightEvalIterator light_eval;
   [[resource_table]] [[condition(use_probe_resources)]]
   eevee::LightprobeRenderData lightprobes;
+  [[resource_table]] [[condition(use_world_irradiance)]]
+  eevee::world_irradiance::Query world_irradiance;
   [[resource_table]] [[condition(use_forward_lighting)]]
   eevee::LightprobePlaneRenderData lightprobe_planes;
 
@@ -1203,6 +1206,16 @@ float3 ibl_diffuse(KernelGlobals &kg, const ShadingData &sd, float3 normal)
     const SphericalHarmonicL1<float4> irradiance = kg.lightprobes.volumes.sample_probe(
         kg.lightprobes.sampling, sd.P, V, sd.Ng);
     return irradiance.evaluate_lambert(safe_normalize(normal)).rgb;
+  }
+#endif
+  return float3(0.0f);
+}
+
+float3 ibl_world_diffuse(KernelGlobals &kg, const ShadingData &sd, float3 normal)
+{
+#if defined(GPU_FRAGMENT_SHADER) || defined(GLSL_CPP_STUBS)
+  if (kg.pipe.use_world_irradiance) [[static_branch]] {
+    return eevee::world_irradiance::sample(kg.world_irradiance, sd.P, normal);
   }
 #endif
   return float3(0.0f);

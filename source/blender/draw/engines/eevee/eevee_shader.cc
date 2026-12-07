@@ -134,6 +134,7 @@ ShaderGroups ShaderModule::static_shaders_load(const ShaderGroups request_bits,
                                        FILM_CRYPTOMATTE_POST,
                                        FILM_FRAG,
                                        FILM_DLSS_PREPARE,
+                                       FILM_RR_GUIDES,
                                        FILM_DLSS_RESOLVE,
                                        FILM_PASS_CONVERT_COMBINED,
                                        FILM_PASS_CONVERT_DEPTH,
@@ -348,6 +349,8 @@ const char *ShaderModule::static_shader_create_info_name_get(eShaderType shader_
       return "eevee_film_frag";
     case FILM_DLSS_PREPARE:
       return "eevee_film_dlss_prepare";
+    case FILM_RR_GUIDES:
+      return "eevee_rr_guides";
     case FILM_DLSS_RESOLVE:
       return "eevee_film_dlss_resolve";
     case FILM_PASS_CONVERT_COMBINED:
@@ -1085,6 +1088,13 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
                        ELEM(pipeline_type, MAT_PIPE_DEFERRED, MAT_PIPE_FORWARD) &&
                        geometry_type_has_surface(geometry_type);
   info.compilation_constant(gpu::shader::Type::bool_t, "use_ibl", use_ibl);
+
+  const bool use_world_irradiance = GPU_material_flag_get(gpumat, GPU_MATFLAG_WORLD_IRRADIANCE) &&
+                                    ELEM(pipeline_type, MAT_PIPE_DEFERRED, MAT_PIPE_FORWARD) &&
+                                    geometry_type_has_surface(geometry_type) &&
+                                    GPU_ray_query_support();
+  info.compilation_constant(
+      gpu::shader::Type::bool_t, "use_world_irradiance", use_world_irradiance);
 
   const bool use_additional_data = GPU_material_flag_get(gpumat, GPU_MATFLAG_REFRACT) ||
                                    GPU_material_flag_get(gpumat, GPU_MATFLAG_SUBSURFACE) ||

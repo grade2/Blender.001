@@ -25,6 +25,10 @@ template<bool Reflection> static void node_declare(NodeDeclarationBuilder &b)
         .subtype(PROP_FACTOR);
   }
   b.add_output<decl::Color>("Color"_ustr);
+  if constexpr (!Reflection) {
+    b.add_output<decl::Color>("World Diffuse"_ustr)
+        .description("Sample the world irradiance cache without applying surface color");
+  }
 }
 
 template<bool Reflection>
@@ -33,14 +37,33 @@ static int node_gpu(GPUMaterial *mat, bNode *node, bNodeExecData *, GPUNodeStack
   if (!in[0].link) {
     GPU_link(mat, "world_normals_get", GPU_shading_data(), &in[0].link);
   }
-  GPU_material_flag_set(mat, GPU_MATFLAG_IBL);
-  return GPU_stack_link(mat,
-                        node,
-                        Reflection ? "node_ibl_reflection" : "node_ibl_diffuse",
-                        in,
-                        out,
-                        GPU_kernel_globals(),
-                        GPU_shading_data());
+  if constexpr (Reflection) {
+    GPU_material_flag_set(mat, GPU_MATFLAG_IBL);
+    return GPU_stack_link(
+        mat, node, "node_ibl_reflection", in, out, GPU_kernel_globals(), GPU_shading_data());
+  }
+  if (out[0].hasoutput) {
+    GPU_material_flag_set(mat, GPU_MATFLAG_IBL);
+    if (!GPU_link(mat,
+                  "node_ibl_diffuse",
+                  in[0].link,
+                  GPU_kernel_globals(),
+                  GPU_shading_data(),
+                  &out[0].link))
+    {
+      return false;
+    }
+  }
+  if (out[1].hasoutput) {
+    GPU_material_flag_set(mat, GPU_MATFLAG_WORLD_IRRADIANCE);
+    return GPU_link(mat,
+                    "node_ibl_world_diffuse",
+                    in[0].link,
+                    GPU_kernel_globals(),
+                    GPU_shading_data(),
+                    &out[1].link);
+  }
+  return true;
 }
 
 }  // namespace nodes::node_shader_ibl_cc

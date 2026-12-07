@@ -433,6 +433,23 @@ class RENDER_PT_eevee_raytracing(RenderButtonsPanel, Panel):
         col.prop(options, "resolution_scale")
 
 
+class RENDER_PT_eevee_world_diffuse(RenderButtonsPanel, Panel):
+    bl_label = "World-Space Diffuse"
+    COMPAT_ENGINES = {'BLENDER_EEVEE'}
+
+    def draw(self, context):
+        import gpu
+
+        layout = self.layout
+        supported = gpu.platform.backend_type_get() == 'VULKAN' and gpu.capabilities.ray_query_support_get()
+
+        row = layout.row()
+        row.enabled = supported
+        row.prop(context.scene.eevee, "use_world_diffuse")
+        if not supported:
+            layout.label(text="Requires Vulkan ray query support", icon='INFO')
+
+
 class RENDER_PT_eevee_screen_trace(RenderButtonsPanel, Panel):
     bl_label = "Screen Tracing"
     bl_options = {'DEFAULT_CLOSED'}
@@ -728,6 +745,10 @@ class RENDER_PT_eevee_sampling_viewport(RenderButtonsPanel, Panel):
         row.active = props.use_dlss_viewport
         row.prop(props, "dlss_viewport_quality")
 
+        row = col.row()
+        row.active = props.use_dlss_viewport
+        row.prop(props, "use_dlss_ray_reconstruction")
+
         # Add SSS sample count here.
 
 
@@ -757,6 +778,10 @@ class RENDER_PT_eevee_sampling_render(RenderButtonsPanel, Panel):
         row = col.row()
         row.active = props.use_dlss_render
         row.prop(props, "dlss_render_quality")
+
+        row = col.row()
+        row.active = props.use_dlss_render
+        row.prop(props, "use_dlss_ray_reconstruction")
 
         # Add SSS sample count here.
 
@@ -1227,6 +1252,7 @@ classes = (
     RENDER_PT_eevee_screen_trace,
     RENDER_PT_eevee_denoise,
     RENDER_PT_eevee_gi_approximation,
+    RENDER_PT_eevee_world_diffuse,
     RENDER_PT_eevee_volumes,
     RENDER_PT_eevee_volumes_range,
     RENDER_PT_eevee_hair,

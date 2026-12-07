@@ -32,6 +32,7 @@ struct DLSSHistory {
   int frame = std::numeric_limits<int>::min();
   const Object *camera = nullptr;
   bool failed = false;
+  bool ray_reconstruction = false;
 };
 
 }  // namespace eevee

@@ -161,6 +161,7 @@ void ShadingView::render()
 
   inst_.pipelines.background.render(render_view_, combined_fb_);
 
+  inst_.film.rr_capture_guides(main_view_);
   inst_.gbuffer.release();
 
   inst_.volume.draw_compute(main_view_, extent_);

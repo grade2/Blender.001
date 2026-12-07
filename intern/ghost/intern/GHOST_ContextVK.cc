@@ -54,7 +54,6 @@
 #include <cassert>
 #include <cinttypes>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <mutex>
@@ -387,6 +386,10 @@ struct GHOST_InstanceVK {
 #ifdef WITH_NVIDIA_NGX
   bool ngx_instance_extensions_enabled = false;
   bool ngx_dlss_extensions_enabled = false;
+#  ifdef WITH_NVIDIA_NGX_RR
+  bool ngx_rr_instance_extensions_enabled = false;
+  bool ngx_dlss_rr_extensions_enabled = false;
+#  endif
 #endif
 
   GHOST_InstanceVK()
@@ -604,17 +607,23 @@ struct GHOST_InstanceVK {
 
 #ifdef WITH_NVIDIA_NGX
     blender::gpu::NGXDataPath ngx_data_path;
-    if (ngx_instance_extensions_enabled &&
-        device.device_driver_properties.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
+    if (device.device_driver_properties.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
         blender::gpu::ngx_data_path_get(ngx_data_path))
     {
-      const auto info = blender::gpu::ngx_dlss_discovery_info(ngx_data_path.data());
-      uint32_t count = 0;
-      VkExtensionProperties *requirements = nullptr;
-      const NVSDK_NGX_Result result = NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements(
-          vk_instance, vk_physical_device, &info, &count, &requirements);
-      ngx_dlss_extensions_enabled = device.extensions.enable_ngx_requirements(
-          result, count, requirements);
+      const auto enable_ngx_device_extensions = [&](NVSDK_NGX_Feature feature) {
+        const auto info = blender::gpu::ngx_dlss_discovery_info(ngx_data_path.data(), feature);
+        uint32_t count = 0;
+        VkExtensionProperties *requirements = nullptr;
+        const NVSDK_NGX_Result result = NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements(
+            vk_instance, vk_physical_device, &info, &count, &requirements);
+        return device.extensions.enable_ngx_requirements(result, count, requirements);
+      };
+      ngx_dlss_extensions_enabled = ngx_instance_extensions_enabled &&
+                                    enable_ngx_device_extensions(NVSDK_NGX_Feature_SuperSampling);
+#  ifdef WITH_NVIDIA_NGX_RR
+      ngx_dlss_rr_extensions_enabled = ngx_rr_instance_extensions_enabled &&
+                                      enable_ngx_device_extensions(NVSDK_NGX_Feature_RayReconstruction);
+#  endif
     }
 #endif
 
@@ -1306,6 +1315,9 @@ GHOST_TSuccess GHOST_ContextVK::getVulkanHandles(GHOST_VulkanHandles &r_handles)
     };
 #ifdef WITH_NVIDIA_NGX
     r_handles.ngx_dlss_extensions_enabled = instance_vk.ngx_dlss_extensions_enabled;
+#  ifdef WITH_NVIDIA_NGX_RR
+    r_handles.ngx_dlss_rr_extensions_enabled = instance_vk.ngx_dlss_rr_extensions_enabled;
+#  endif
 #endif
   }
 
@@ -1922,13 +1934,20 @@ GHOST_TSuccess GHOST_ContextVK::initializeDrawingContext()
 #ifdef WITH_NVIDIA_NGX
     blender::gpu::NGXDataPath ngx_data_path;
     if (blender::gpu::ngx_data_path_get(ngx_data_path)) {
-      const auto ngx_info = blender::gpu::ngx_dlss_discovery_info(ngx_data_path.data());
-      uint32_t ngx_extension_count = 0;
-      VkExtensionProperties *ngx_requirements = nullptr;
-      const NVSDK_NGX_Result ngx_result = NVSDK_NGX_VULKAN_GetFeatureInstanceExtensionRequirements(
-          &ngx_info, &ngx_extension_count, &ngx_requirements);
-      instance_vk.ngx_instance_extensions_enabled = instance_vk.extensions.enable_ngx_requirements(
-          ngx_result, ngx_extension_count, ngx_requirements);
+      const auto enable_ngx_instance_extensions = [&](NVSDK_NGX_Feature feature) {
+        const auto info = blender::gpu::ngx_dlss_discovery_info(ngx_data_path.data(), feature);
+        uint32_t count = 0;
+        VkExtensionProperties *requirements = nullptr;
+        const NVSDK_NGX_Result result = NVSDK_NGX_VULKAN_GetFeatureInstanceExtensionRequirements(
+            &info, &count, &requirements);
+        return instance_vk.extensions.enable_ngx_requirements(result, count, requirements);
+      };
+      instance_vk.ngx_instance_extensions_enabled = enable_ngx_instance_extensions(
+          NVSDK_NGX_Feature_SuperSampling);
+#  ifdef WITH_NVIDIA_NGX_RR
+      instance_vk.ngx_rr_instance_extensions_enabled = enable_ngx_instance_extensions(
+          NVSDK_NGX_Feature_RayReconstruction);
+#  endif
     }
 #endif
 

@@ -255,6 +255,11 @@ float3 ibl_diffuse(KernelGlobals & /*kg*/, const ShadingData & /*sd*/, float3 /*
   return float3(0.0f);
 }
 
+float3 ibl_world_diffuse(KernelGlobals & /*kg*/, const ShadingData & /*sd*/, float3 /*normal*/)
+{
+  return float3(0.0f);
+}
+
 float3 ibl_reflection(KernelGlobals & /*kg*/,
                       const ShadingData & /*sd*/,
                       float3 /*normal*/,

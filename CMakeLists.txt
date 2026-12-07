@@ -1017,7 +1017,15 @@ if(WITH_NVIDIA_NGX)
   target_link_libraries(bf::dependencies::optional::nvidia_ngx INTERFACE
     optimized "${NVIDIA_NGX_LIBRARY}" debug "${NVIDIA_NGX_LIBRARY_DEBUG}")
   target_compile_definitions(bf::dependencies::optional::nvidia_ngx INTERFACE WITH_NVIDIA_NGX)
-  mark_as_advanced(NVIDIA_NGX_INCLUDE_DIR NVIDIA_NGX_LIBRARY NVIDIA_NGX_LIBRARY_DEBUG NVIDIA_NGX_RUNTIME)
+  # Older SDKs can still build the existing Super Resolution backend.
+  find_file(NVIDIA_NGX_RR_RUNTIME nvngx_dlssd.dll
+    HINTS "${NVIDIA_NGX_ROOT_DIR}/lib/Windows_x86_64/rel")
+  if(NVIDIA_NGX_RR_RUNTIME AND EXISTS "${NVIDIA_NGX_INCLUDE_DIR}/nvsdk_ngx_helpers_dlssd_vk.h")
+    set(NVIDIA_NGX_RR_FOUND TRUE)
+    target_compile_definitions(bf::dependencies::optional::nvidia_ngx INTERFACE WITH_NVIDIA_NGX_RR)
+  endif()
+  mark_as_advanced(NVIDIA_NGX_INCLUDE_DIR NVIDIA_NGX_LIBRARY NVIDIA_NGX_LIBRARY_DEBUG
+    NVIDIA_NGX_RUNTIME NVIDIA_NGX_RR_RUNTIME)
 endif()
 
 # Metal

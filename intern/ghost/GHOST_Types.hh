@@ -1051,6 +1051,8 @@ struct GHOST_VulkanHandles {
   VmaAllocator vma_allocator;
   /** Whether NGX Super Resolution instance and device extensions were enabled. */
   bool ngx_dlss_extensions_enabled = false;
+  /** Whether NGX Ray Reconstruction instance and device extensions were enabled. */
+  bool ngx_dlss_rr_extensions_enabled = false;
 };
 
 #endif

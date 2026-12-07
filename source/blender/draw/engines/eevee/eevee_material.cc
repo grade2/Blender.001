@@ -227,6 +227,9 @@ MaterialPass MaterialModule::material_pass_get(Object *ob,
       matpass.sub_pass = &shader_sub->sub(GPU_material_get_name(matpass.gpumat));
       matpass.sub_pass->material_set(
           *inst_.manager, matpass.gpumat, true, inst_.anisotropic_filtering);
+      if (GPU_material_flag_get(matpass.gpumat, GPU_MATFLAG_WORLD_IRRADIANCE)) {
+        inst_.world_irradiance.bind_resources(*matpass.sub_pass);
+      }
     }
     else {
       matpass.sub_pass = nullptr;

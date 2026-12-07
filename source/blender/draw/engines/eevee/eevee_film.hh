@@ -108,6 +108,12 @@ class Film {
   Texture dlss_depth_tx_;
   Texture dlss_motion_tx_;
   Texture dlss_output_tx_;
+  Texture rr_normal_roughness_tx_;
+  Texture rr_diffuse_albedo_tx_;
+  Texture rr_specular_albedo_tx_;
+  float4x4 rr_world_to_view_;
+  float4x4 rr_view_to_clip_;
+  bool rr_enabled_ = false;
   float2 dlss_final_jitter_ = float2(0.0f);
   float dlss_sample_weight_ = 1.0f;
   bool dlss_reset_ = false;
@@ -143,6 +149,7 @@ class Film {
     dlss_final_history_ = history;
   }
   void dlss_finish();
+  void rr_capture_guides(View &main_view);
 
   void init(const int2 &full_extent, const rcti *output_rect);
 

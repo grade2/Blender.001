@@ -25,11 +25,12 @@ inline bool ngx_data_path_get(NGXDataPath &path)
   return length != 0 && length < path.size();
 }
 
-inline NVSDK_NGX_FeatureDiscoveryInfo ngx_dlss_discovery_info(const wchar_t *data_path)
+inline NVSDK_NGX_FeatureDiscoveryInfo ngx_dlss_discovery_info(
+    const wchar_t *data_path, NVSDK_NGX_Feature feature = NVSDK_NGX_Feature_SuperSampling)
 {
   NVSDK_NGX_FeatureDiscoveryInfo info{};
   info.SDKVersion = NVSDK_NGX_Version_API;
-  info.FeatureID = NVSDK_NGX_Feature_SuperSampling;
+  info.FeatureID = feature;
   info.Identifier.IdentifierType = NVSDK_NGX_Application_Identifier_Type_Project_Id;
   info.Identifier.v.ProjectDesc = ngx_project;
   info.ApplicationDataPath = data_path;
