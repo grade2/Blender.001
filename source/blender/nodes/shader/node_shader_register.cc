@@ -58,6 +58,7 @@ void register_shader_nodes()
   register_node_type_sh_hue_sat();
   register_node_type_sh_ibl_diffuse();
   register_node_type_sh_ibl_reflection();
+  register_node_type_sh_instance_output();
   register_node_type_sh_invert();
   register_node_type_sh_layer_weight();
   register_node_type_sh_light_accumulation();
@@ -117,7 +118,10 @@ void register_shader_nodes()
   register_node_type_sh_vect_transform();
   register_node_type_sh_vector_displacement();
   register_node_type_sh_vector_rotate();
+  register_node_type_sh_vertex_calculation();
   register_node_type_sh_vertex_color();
+  register_node_type_sh_vertex_interpolate();
+  register_node_type_sh_vertex_sample();
   register_node_type_sh_volume_absorption();
   register_node_type_sh_volume_info();
   register_node_type_sh_volume_principled();

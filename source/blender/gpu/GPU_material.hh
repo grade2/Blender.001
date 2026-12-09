@@ -27,6 +27,10 @@
 
 namespace blender {
 
+namespace gpu::shader {
+struct StageInterfaceInfo;
+}
+
 struct GHash;
 struct GPUMaterial;
 struct GPUInput;
@@ -156,7 +160,8 @@ GPUMaterialFromNodeTreeResult GPU_material_from_nodetree(
     bool deferred_compilation,
     GPUCodegenCallbackFn callback,
     void *thunk,
-    GPUMaterialPassReplacementCallbackFn pass_replacement_cb = nullptr);
+    GPUMaterialPassReplacementCallbackFn pass_replacement_cb = nullptr,
+    int instance_output_node_id = 0);
 
 /* A callback passed to GPU_material_from_callbacks to construct the material graph by adding and
  * linking the necessary GPU material nodes. */
@@ -614,6 +619,9 @@ struct GPUCodegenOutput {
   /* Node-tree functions calls. */
   GPUGraphOutput displacement;
   GPUGraphOutput surface;
+  GPUGraphOutput vertex_interpolate;
+  GPUGraphOutput surface_interpolated;
+  gpu::shader::StageInterfaceInfo *vertex_interpolate_interface = nullptr;
   GPUGraphOutput volume;
   GPUGraphOutput thickness;
   GPUGraphOutput composite;

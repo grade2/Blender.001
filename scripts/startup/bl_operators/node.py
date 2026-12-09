@@ -840,6 +840,12 @@ class ZoneOperator:
         "NodeClosureInput": (
             n_("Wrap nodes inside a closure that can be executed at a different part of the node-tree")
         ),
+        "ShaderNodeInstanceOutputInput": (
+            n_("Set the surface shader and world-space positions for instances (EEVEE only)")
+        ),
+        "ShaderNodeVertexCalculationInput": (
+            n_("Calculate values at mesh vertices and interpolate them across the surface (EEVEE only)")
+        ),
     }
 
     @classmethod
@@ -882,6 +888,9 @@ class NodeAddZoneOperator(ZoneOperator, NodeAddOperator):
             from_socket = next(s for s in input_node.outputs if s.type == 'GEOMETRY')
             to_socket = next(s for s in output_node.inputs if s.type == 'GEOMETRY')
             tree.links.new(to_socket, from_socket)
+        elif input_node.bl_idname == "ShaderNodeVertexCalculationInput":
+            # Start with a pass-through link so nodes can be inserted into the zone directly.
+            tree.links.new(output_node.inputs[0], input_node.outputs[0])
 
         return {'FINISHED'}
 

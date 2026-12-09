@@ -153,9 +153,12 @@ class Manager {
   ResourceHandleRange unique_handle_for_sculpt(const ObjectRef &ref);
 
   /**
-   * Create a new resource handle for the given object.
+   * Create a new resource handle for the given object. Disable bounds when a shader can place
+   * the geometry outside the object bounds.
    */
-  ResourceHandleRange resource_handle(const ObjectRef &ref, float inflate_bounds = 0.0f);
+  ResourceHandleRange resource_handle(const ObjectRef &ref,
+                                      float inflate_bounds = 0.0f,
+                                      bool use_bounds = true);
   /**
    * Create a new resource handle for the given object, but optionally override model matrix and
    * bounds.
@@ -373,7 +376,9 @@ inline ResourceHandleRange Manager::unique_handle(const ObjectRef &ref)
   return ref.handle_;
 }
 
-inline ResourceHandleRange Manager::resource_handle(const ObjectRef &ref, float inflate_bounds)
+inline ResourceHandleRange Manager::resource_handle(const ObjectRef &ref,
+                                                    float inflate_bounds,
+                                                    bool use_bounds)
 {
   bool is_active_object = ref.is_active(object_active);
   bool is_active_edit_mode = object_active &&
@@ -384,7 +389,12 @@ inline ResourceHandleRange Manager::resource_handle(const ObjectRef &ref, float 
     uint start = resource_len_;
 
     ObjectBounds proto_bounds;
-    proto_bounds.sync(*ref.object, inflate_bounds);
+    if (use_bounds) {
+      proto_bounds.sync(*ref.object, inflate_bounds);
+    }
+    else {
+      proto_bounds.sync();
+    }
 
     ObjectInfos proto_info;
     proto_info.sync(ref, is_active_object, is_active_edit_mode);
@@ -408,7 +418,13 @@ inline ResourceHandleRange Manager::resource_handle(const ObjectRef &ref, float 
   }
   else {
     matrix_buf.current().get_or_resize(resource_len_).sync(*ref.object);
-    bounds_buf.current().get_or_resize(resource_len_).sync(*ref.object, inflate_bounds);
+    ObjectBounds &bounds = bounds_buf.current().get_or_resize(resource_len_);
+    if (use_bounds) {
+      bounds.sync(*ref.object, inflate_bounds);
+    }
+    else {
+      bounds.sync();
+    }
     infos_buf.current()
         .get_or_resize(resource_len_)
         .sync(ref, is_active_object, is_active_edit_mode);

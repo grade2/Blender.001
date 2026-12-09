@@ -254,7 +254,8 @@ class ForwardPipeline {
                        blender::Material *blender_mat,
                        GPUMaterial *gpumat,
                        PassMain::Sub *&r_prepass_subpass,
-                       PassMain::Sub *&r_material_subpass);
+                       PassMain::Sub *&r_material_subpass,
+                       bool is_instance_output = false);
 
   bool use_colored_transparency() const;
 

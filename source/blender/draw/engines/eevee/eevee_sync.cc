@@ -8,6 +8,11 @@
  * Converts the different renderable object types to draw-calls.
  */
 
+#include "BKE_material.hh"
+#include "BKE_node.hh"
+#include "BKE_node_legacy_types.hh"
+#include "BKE_node_runtime.hh"
+#include "BKE_node_tree_zones.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
 #include "DNA_curves_types.h"
@@ -209,6 +214,58 @@ void SyncModule::sync_common(const ObjectHandle &ob_handle,
 /** \name Mesh
  * \{ */
 
+struct InstanceOutputDraw {
+  GPUMaterial *gpu_material;
+  int material_slot;
+  int count;
+};
+
+static void collect_instance_outputs(Instance &inst,
+                                     blender::Material *material,
+                                     int material_slot,
+                                     Vector<InstanceOutputDraw, 2> &r_draws)
+{
+  if (material == nullptr || material->nodetree == nullptr) {
+    return;
+  }
+  const bNodeTree &tree = *material->nodetree;
+  tree.ensure_topology_cache();
+  if (tree.nodes_by_type("ShaderNodeInstanceOutputInput"_ustr).is_empty()) {
+    return;
+  }
+  const bke::bNodeTreeZones *zones = tree.zones();
+  if (zones == nullptr) {
+    return;
+  }
+  for (const bke::bNodeTreeZone *zone : zones->root_zones) {
+    const bNode *input = zone->input_node();
+    const bNode *output = zone->output_node();
+    if (input == nullptr || input->type_legacy != SH_NODE_INSTANCE_OUTPUT_INPUT ||
+        output == nullptr || output->type_legacy != SH_NODE_INSTANCE_OUTPUT_OUTPUT ||
+        input->storage == nullptr)
+    {
+      continue;
+    }
+    const auto &storage = *static_cast<const NodeShaderInstanceOutputInput *>(input->storage);
+    if (storage.output_node_id != output->identifier) {
+      continue;
+    }
+    const bNodeSocket *socket = bke::node_find_socket(*input, SOCK_IN, "Count"_ustr);
+    if (socket == nullptr || socket->type != SOCK_INT || socket->default_value == nullptr) {
+      continue;
+    }
+    const int count = socket->default_value_typed<bNodeSocketValueInt>()->value;
+    if (count <= 0) {
+      continue;
+    }
+    GPUMaterial *gpu_material = inst.shaders.instance_output_shader_get(material,
+                                                                        output->identifier);
+    if (gpu_material != nullptr && GPU_material_status(gpu_material) == GPU_MAT_SUCCESS) {
+      r_draws.append({gpu_material, material_slot, count});
+    }
+  }
+}
+
 void SyncModule::sync_mesh(const ObjectRef &ob_ref)
 {
   if (!inst_.use_surfaces) {
@@ -235,8 +292,9 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
   }
 
   Vector<Material *, 8> synced_materials;
+  Vector<InstanceOutputDraw, 2> instance_outputs;
 
-  for (auto i : material_array.gpu_materials.index_range()) {
+  for (const int i : material_array.gpu_materials.index_range()) {
     if (mat_geom[i] == nullptr) {
       continue;
     }
@@ -244,6 +302,14 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
 
     Material &material = material_array.materials[i];
     synced_materials.append(&material);
+
+    if (!(ob_handle.object->visibility_flag & OB_HIDE_CAMERA)) {
+      blender::Material *blender_mat = inst_.materials.material_override;
+      if (blender_mat == nullptr) {
+        blender_mat = BKE_object_material_get_eval(ob_handle.object, i + 1);
+      }
+      collect_instance_outputs(inst_, blender_mat, i, instance_outputs);
+    }
 
     if (material.has_volume) {
       sync_volume_passes(ob_handle, material, [&](const MaterialPass &pass, int instance) {
@@ -272,6 +338,51 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
   }
 
   sync_common(ob_handle, synced_materials.as_span(), material_array.gpu_materials);
+
+  if (instance_outputs.is_empty()) {
+    return;
+  }
+
+  /* Instance Position can move the mesh outside the source bounds. Keep native culling intact
+   * by giving the generated layers their own handle range with the same source transforms. */
+  const ResourceHandleRange instance_handles = inst_.manager->resource_handle(
+      ob_handle, 0.0f, /*use_bounds=*/false);
+  Vector<GPUMaterial *, 8> slot_materials(material_array.gpu_materials.size(), nullptr);
+  Vector<GPUMaterial *, 8> instance_materials;
+  for (const InstanceOutputDraw &draw : instance_outputs) {
+    /* Mesh attributes accumulate across requests. Each request selects the right batch for this
+     * shader (including any Vertex Sample inputs). The native batch span is no longer needed. */
+    slot_materials[draw.material_slot] = draw.gpu_material;
+    const Span<draw::Batch *> batches = DRW_cache_object_surface_material_get(
+        ob_handle.object, slot_materials);
+    slot_materials[draw.material_slot] = nullptr;
+    if (draw.material_slot >= batches.size() || batches[draw.material_slot] == nullptr) {
+      continue;
+    }
+    draw::Batch *geometry = batches[draw.material_slot];
+    instance_materials.append(draw.gpu_material);
+
+    for (const int instance : IndexRange(ob_handle.instances_count())) {
+      PassMain::Sub *prepass = nullptr;
+      PassMain::Sub *pass = nullptr;
+      inst_.pipelines.forward.transparent_add(ob_handle.object,
+                                              ob_handle.object_to_world(instance).location(),
+                                              GPU_material_get_material(draw.gpu_material),
+                                              draw.gpu_material,
+                                              prepass,
+                                              pass,
+                                              /*is_instance_output=*/true);
+      if (pass == nullptr) {
+        continue;
+      }
+      const ResourceHandle handle = instance_handles.sub_handle(instance);
+      for (const int index : IndexRange(draw.count)) {
+        pass->push_constant("instance_output_index", index);
+        geometry_call(pass, geometry, handle);
+      }
+    }
+  }
+  inst_.manager->extract_object_attributes(instance_handles, ob_handle, instance_materials);
 }
 
 bool SyncModule::sync_sculpt(const ObjectRef &ob_ref)

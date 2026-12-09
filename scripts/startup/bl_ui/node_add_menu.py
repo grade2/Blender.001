@@ -405,6 +405,30 @@ class NodeMenu(Menu):
         return props
 
     @classmethod
+    def instance_output_zone(cls, layout, label):
+        props = layout.operator(cls.zone_operator_id, text=iface_(label), translate=False)
+        props.input_node_type = "ShaderNodeInstanceOutputInput"
+        props.output_node_type = "ShaderNodeInstanceOutputOutput"
+        props.add_default_geometry_link = False
+
+        if hasattr(props, "use_transform"):
+            props.use_transform = cls.use_transform
+
+        return props
+
+    @classmethod
+    def vertex_calculation_zone(cls, layout, label):
+        props = layout.operator(cls.zone_operator_id, text=iface_(label), translate=False)
+        props.input_node_type = "ShaderNodeVertexCalculationInput"
+        props.output_node_type = "ShaderNodeVertexCalculationOutput"
+        props.add_default_geometry_link = False
+
+        if hasattr(props, "use_transform"):
+            props.use_transform = cls.use_transform
+
+        return props
+
+    @classmethod
     def for_each_element_zone(cls, layout, label):
         props = layout.operator(cls.zone_operator_id, text=iface_(label), translate=False)
         props.input_node_type = "GeometryNodeForeachGeometryElementInput"

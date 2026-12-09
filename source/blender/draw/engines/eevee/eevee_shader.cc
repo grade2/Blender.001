@@ -28,6 +28,9 @@
 
 namespace blender::eevee {
 
+/* The standard material options occupy the low bits of the material UUID. */
+static constexpr int instance_output_uuid_shift = 32;
+
 /* -------------------------------------------------------------------- */
 /** \name Module
  *
@@ -719,6 +722,16 @@ class SlotAllocator {
     return next_sampler;
   }
 
+  int reserve_vertex_input()
+  {
+    const int slot = available_vertex_id_ ? bitscan_forward_clear_uint(&available_vertex_id_) : -1;
+    if (slot < 0 || slot >= GPU_max_vertex_attribs()) {
+      vertex_id_overflow_ = true;
+      return -1;
+    }
+    return slot;
+  }
+
   void set_vertex_input(int index)
   {
     uint32_t bit = uint32_t(1) << index;
@@ -1035,6 +1048,11 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
 
   GPUCodegenOutput &codegen = *codegen_;
   ShaderCreateInfo &info = *reinterpret_cast<ShaderCreateInfo *>(codegen.create_info);
+  const bool is_instance_output = (shader_uuid >> instance_output_uuid_shift) != 0;
+  if (is_instance_output) {
+    info.push_constant(gpu::shader::Type::int_t, "instance_output_index");
+    info.define("EEVEE_INSTANCE_OUTPUT");
+  }
 
   /* WORKAROUND: Add new ob attr buffer. */
   if (GPU_material_uniform_attributes(gpumat) != nullptr ||
@@ -1312,6 +1330,29 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
     info.vertex_out_interfaces_.clear();
   }
 
+  const bool use_mesh_vertex_samples = geometry_type == MAT_GEOM_MESH && do_vertex_attrib_load;
+  bool use_vertex_sample_corner_index = false;
+  if (use_mesh_vertex_samples) {
+    for (const GPUMaterialAttribute &attr : GPU_material_attributes(gpumat)) {
+      if (StringRef(attr.name) == ".vertex_sample_geometric_normal") {
+        const int slot = slots.reserve_vertex_input();
+        if (slot >= 0) {
+          info.vertex_in(slot, gpu::shader::Type::uint_t, "vertex_sample_corner_index");
+          use_vertex_sample_corner_index = true;
+        }
+        break;
+      }
+    }
+  }
+
+  const bool use_vertex_interpolation = geometry_type == MAT_GEOM_MESH &&
+                                        do_vertex_attrib_load &&
+                                        pipeline_type != MAT_PIPE_VOLUME_OCCUPANCY &&
+                                        codegen.vertex_interpolate_interface;
+  if (use_vertex_interpolation) {
+    info.vertex_out(*codegen.vertex_interpolate_interface);
+  }
+
   const char *domain_type_frag = "";
   const char *domain_type_vert = "";
   switch (geometry_type) {
@@ -1345,7 +1386,17 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
 
   std::stringstream attr_load;
   attr_load << "{\n";
-  attr_load << (!codegen.attr_load.empty() ? codegen.attr_load : "");
+  if (use_mesh_vertex_samples) {
+    attr_load << "#define ATTR_VERTEX_SAMPLE_SHADING(d) float4((d).shading_normal, 1.0)\n"
+              << "#define ATTR_VERTEX_SAMPLE_GEOMETRIC(d, a) "
+                 "float4(safe_normalize((a).xyz * (d).world_to_object), 1.0)\n";
+  }
+  else {
+    attr_load << "#define ATTR_VERTEX_SAMPLE_SHADING(d) float4(0.0)\n"
+              << "#define ATTR_VERTEX_SAMPLE_GEOMETRIC(d, a) float4(0.0)\n";
+  }
+  attr_load << codegen.attr_load;
+  attr_load << "#undef ATTR_VERTEX_SAMPLE_SHADING\n#undef ATTR_VERTEX_SAMPLE_GEOMETRIC\n";
   attr_load << "}\n\n";
 
   std::stringstream vert_gen, frag_gen;
@@ -1418,6 +1469,16 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
       dependencies.extend(codegen.displacement.dependencies);
     }
 
+    vert_gen << "int nodetree_vertex_corner_index(int vertex_id) { return "
+             << (use_vertex_sample_corner_index ? "int(vertex_sample_corner_index)" : "vertex_id")
+             << "; }\n";
+    vert_gen << "void nodetree_vertex_interpolate() {\n";
+    if (use_vertex_interpolation) {
+      vert_gen << codegen.vertex_interpolate.serialized;
+      dependencies.extend(codegen.vertex_interpolate.dependencies);
+    }
+    vert_gen << "}\n";
+
     info.generated_sources.append(
         {"eevee_nodetree_vert_lib.bsl.hh", dependencies, vert_gen.str()});
   }
@@ -1433,7 +1494,7 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
       dependencies.extend(graph.dependencies);
     }
 
-    if (!codegen.displacement.empty()) {
+    if (!is_instance_output && !codegen.displacement.empty()) {
       /* Bump displacement. Needed to recompute normals after displacement. */
       info.define("MAT_DISPLACEMENT_BUMP");
 
@@ -1454,8 +1515,10 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
                 "closure_rand)\n";
     frag_gen << "{\n";
     frag_gen << "  closure_weights_reset(kg, sd, closure_rand);\n";
-    frag_gen << codegen.surface.serialized_or_default("return Closure(0);\n");
-    dependencies.extend(codegen.surface.dependencies);
+    const GPUGraphOutput &surface = use_vertex_interpolation ? codegen.surface_interpolated :
+                                                               codegen.surface;
+    frag_gen << surface.serialized_or_default("return Closure(0);\n");
+    dependencies.extend(surface.dependencies);
     frag_gen << "}\n\n";
 
     frag_gen << "float nodetree_thickness(KernelGlobals kg, _ref(ShadingData, sd))\n";
@@ -1643,6 +1706,36 @@ GPUMaterial *ShaderModule::material_shader_get(blender::Material *blender_mat,
       codegen_callback,
       &thunk,
       is_default_material ? nullptr : pass_replacement_cb);
+  store_node_tree_errors(material_from_tree);
+  return material_from_tree.material;
+}
+
+GPUMaterial *ShaderModule::instance_output_shader_get(blender::Material *blender_mat,
+                                                      int output_node_id)
+{
+  if (blender_mat->nodetree == nullptr || output_node_id <= 0) {
+    return nullptr;
+  }
+
+  const uint64_t shader_uuid = shader_uuid_from_material_type(
+                                   MAT_PIPE_FORWARD,
+                                   MAT_GEOM_MESH,
+                                   MAT_DISPLACEMENT_VERTEX_WITH_BUMP,
+                                   to_thickness_type(blender_mat->thickness_mode)) |
+                               (uint64_t(output_node_id) << instance_output_uuid_shift);
+  CallbackThunk thunk = {this, nullptr};
+  GPUMaterialFromNodeTreeResult material_from_tree = GPU_material_from_nodetree(
+      blender_mat,
+      blender_mat->nodetree,
+      &blender_mat->gpumaterial,
+      blender_mat->id.name,
+      GPU_MAT_EEVEE,
+      shader_uuid,
+      false,
+      codegen_callback,
+      &thunk,
+      nullptr,
+      output_node_id);
   store_node_tree_errors(material_from_tree);
   return material_from_tree.material;
 }

@@ -670,6 +670,7 @@ set(GLSL_SRC
   shaders/material/gpu_shader_material_hue_sat_val.bsl.hh
   shaders/material/gpu_shader_material_ibl.bsl.hh
   shaders/material/gpu_shader_material_implicit_defaults.bsl.hh
+  shaders/material/gpu_shader_material_instance_output.bsl.hh
   shaders/material/gpu_shader_material_integer_math.bsl.hh
   shaders/material/gpu_shader_material_invert.bsl.hh
   shaders/material/gpu_shader_material_invert_rotation.bsl.hh
@@ -745,6 +746,8 @@ set(GLSL_SRC
   shaders/material/gpu_shader_material_vector_math.bsl.hh
   shaders/material/gpu_shader_material_vector_rotate.bsl.hh
   shaders/material/gpu_shader_material_vertex_color.bsl.hh
+  shaders/material/gpu_shader_material_vertex_interpolate.bsl.hh
+  shaders/material/gpu_shader_material_vertex_sample.bsl.hh
   shaders/material/gpu_shader_material_volume_absorption.bsl.hh
   shaders/material/gpu_shader_material_volume_coefficients.bsl.hh
   shaders/material/gpu_shader_material_volume_principled.bsl.hh

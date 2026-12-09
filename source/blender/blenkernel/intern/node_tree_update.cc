@@ -1590,6 +1590,9 @@ class NodeTreeMainUpdater {
   static const char *shader_tree_link_error(bNodeLink &link,
                                             const Span<ShaderNodeAncestorFlags> input_ancestors)
   {
+    if (link.tonode->type_legacy == SH_NODE_INSTANCE_OUTPUT_INPUT) {
+      return TIP_("Instance Count cannot be linked");
+    }
     const bNode &from_node = *link.fromnode;
     if (!is_lighting_node(from_node)) {
       return nullptr;
@@ -1622,6 +1625,7 @@ class NodeTreeMainUpdater {
   void update_link_validation(bNodeTree &ntree)
   {
     const bNodeTreeZones *fallback_zones = nullptr;
+    const bNodeTreeZones *shader_zones = ntree.type == NTREE_SHADER ? ntree.zones() : nullptr;
     if (ELEM(ntree.type, NTREE_GEOMETRY, NTREE_SHADER, NTREE_COMPOSIT) && !ntree.zones() &&
         ntree.runtime->last_valid_zones)
     {
@@ -1692,6 +1696,19 @@ class NodeTreeMainUpdater {
           link.flag &= ~NODE_LINK_VALID;
           ntree.runtime->link_errors.add(
               NodeLinkKey{link}, NodeLinkError{TIP_("Links can only go into a zone but not out")});
+          continue;
+        }
+      }
+      if (shader_zones) {
+        const bNodeTreeZone *from_zone = shader_zones->get_zone_by_socket(*link.fromsock);
+        const bNodeTreeZone *to_zone = shader_zones->get_zone_by_socket(*link.tosock);
+        if (to_zone && from_zone != to_zone &&
+            to_zone->output_node()->type_legacy == SH_NODE_VERTEX_CALCULATION_OUTPUT)
+        {
+          link.flag &= ~NODE_LINK_VALID;
+          ntree.runtime->link_errors.add(
+              NodeLinkKey{link},
+              NodeLinkError{TIP_("Connect external values through the Vertex Calculation Input")});
           continue;
         }
       }

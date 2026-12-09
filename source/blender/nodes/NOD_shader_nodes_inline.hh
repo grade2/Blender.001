@@ -33,6 +33,9 @@ struct InlineShaderNodeTreeParams {
   /* Allow processing only the outputs relevant to specific engines. */
   NodeShaderOutputTarget target_engine_ = SHD_OUTPUT_ALL;
 
+  /** Compile only this root-tree Instance Output zone when nonzero. */
+  int instance_output_node_id = 0;
+
   struct ErrorMessage {
     /* In theory, more contextual information could be added here like the entire context path to
      * that node. In practice, we can't report errors with that level of detail in shader nodes

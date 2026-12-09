@@ -128,6 +128,8 @@ class ShaderCache {
                                              {"draw_mesh_scatter_faces_12"},
                                              {"draw_mesh_scatter_faces_16"}};
 
+  gpu::StaticShader mesh_sample_triangles = {"draw_mesh_sample_triangles"};
+
   gpu::StaticShader mesh_compress_normals_lq_sh = {"draw_mesh_compress_normal_lq"};
   gpu::StaticShader mesh_compress_normals_hq_sh = {"draw_mesh_compress_normal_hq"};
 
@@ -251,6 +253,11 @@ gpu::Shader *DRW_shader_mesh_scatter_faces_get(const int element_size)
 {
   BLI_assert(ELEM(element_size, 4, 8, 12, 16));
   return ShaderCache::get().mesh_scatter_faces[element_size / 4 - 1].get();
+}
+
+gpu::Shader *DRW_shader_mesh_sample_triangles_get()
+{
+  return ShaderCache::get().mesh_sample_triangles.get();
 }
 
 gpu::Shader *DRW_shader_mesh_compress_normals_get(const bool use_hq)

@@ -213,12 +213,14 @@ static const EnumPropertyItem rna_enum_shader_vect_transform_space_items[] = {
 #  include "DEG_depsgraph_query.hh"
 
 #  include "NOD_shader_raycast.hh"
+#  include "NOD_shader_vertex_calculation.hh"
 
 #  include "RE_engine.h"
 
 namespace blender {
 
 using nodes::RaycastSampleAttributeItemsAccessor;
+using nodes::VertexCalculationItemsAccessor;
 
 static void rna_Node_tex_image_update(Main *bmain, Scene * /*scene*/, PointerRNA *ptr)
 {
@@ -1893,6 +1895,37 @@ static void def_sh_raycast(BlenderRNA *brna, StructRNA *srna)
   RNA_def_property_update(prop, NC_NODE, nullptr);
 }
 
+static void def_sh_vertex_calculation_output(BlenderRNA *brna, StructRNA *srna)
+{
+  StructRNA *item = RNA_def_struct(brna, "NodeShaderVertexCalculationItem", nullptr);
+  RNA_def_struct_sdna(item, "NodeShaderVertexCalculationItem");
+  RNA_def_struct_ui_text(item, "Vertex Calculation Item", "A value passed through the zone");
+  rna_def_node_item_array_socket_item_common(item, "VertexCalculationItemsAccessor", true);
+
+  StructRNA *items = RNA_def_struct(brna, "NodeShaderVertexCalculationItems", nullptr);
+  RNA_def_struct_sdna(items, "bNode");
+  RNA_def_struct_ui_text(items, "Items", "Collection of vertex calculation items");
+  rna_def_node_item_array_new_with_socket_and_name(
+      items, "NodeShaderVertexCalculationItem", "VertexCalculationItemsAccessor");
+  rna_def_node_item_array_common_functions(
+      items, "NodeShaderVertexCalculationItem", "VertexCalculationItemsAccessor");
+
+  RNA_def_struct_sdna_from(srna, "NodeShaderVertexCalculationOutput", "storage");
+
+  PropertyRNA *prop = RNA_def_property(srna, "zone_items", PROP_COLLECTION, PROP_NONE);
+  RNA_def_property_collection_sdna(prop, nullptr, "items", "items_num");
+  RNA_def_property_struct_type(prop, "NodeShaderVertexCalculationItem");
+  RNA_def_property_srna(prop, "NodeShaderVertexCalculationItems");
+  RNA_def_property_ui_text(prop, "Items", "Values passed through the vertex calculation zone");
+
+  prop = RNA_def_property(srna, "active_index", PROP_INT, PROP_UNSIGNED);
+  RNA_def_property_int_sdna(prop, nullptr, "active_index");
+  RNA_def_property_ui_text(prop, "Active Item Index", "Index of the active item");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_flag(prop, PROP_NO_DEG_UPDATE);
+  RNA_def_property_update(prop, NC_NODE, nullptr);
+}
+
 static void def_sh_displacement(BlenderRNA * /*brna*/, StructRNA *srna)
 {
   static const EnumPropertyItem prop_space_items[] = {
@@ -2212,6 +2245,8 @@ void RNA_def_nodes_shader(BlenderRNA *brna)
   define("ShaderNode", "ShaderNodeHueSaturation");
   define("ShaderNode", "ShaderNodeIBLDiffuse");
   define("ShaderNode", "ShaderNodeIBLReflection");
+  define("ShaderNode", "ShaderNodeInstanceOutputInput", def_common_zone_input);
+  define("ShaderNode", "ShaderNodeInstanceOutputOutput");
   define("ShaderNode", "ShaderNodeInvert");
   define("ShaderNode", "ShaderNodeLayerWeight");
   define("ShaderNode", "ShaderNodeLightAccumulation");
@@ -2274,7 +2309,11 @@ void RNA_def_nodes_shader(BlenderRNA *brna)
   define("ShaderNode", "ShaderNodeVectorMath", def_vector_math);
   define("ShaderNode", "ShaderNodeVectorRotate", def_sh_vector_rotate);
   define("ShaderNode", "ShaderNodeVectorTransform", def_sh_vect_transform);
+  define("ShaderNode", "ShaderNodeVertexCalculationInput", def_common_zone_input);
+  define("ShaderNode", "ShaderNodeVertexCalculationOutput", def_sh_vertex_calculation_output);
   define("ShaderNode", "ShaderNodeVertexColor", def_sh_vertex_color);
+  define("ShaderNode", "ShaderNodeVertexInterpolate");
+  define("ShaderNode", "ShaderNodeVertexSample");
   define("ShaderNode", "ShaderNodeVolumeAbsorption");
   define("ShaderNode", "ShaderNodeVolumeInfo");
   define("ShaderNode", "ShaderNodeVolumePrincipled");

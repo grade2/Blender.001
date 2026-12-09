@@ -534,6 +534,11 @@ class NODE_MT_shader_node_utilities_base(node_add_menu.NodeMenu):
         self.draw_menu(layout, path="Utilities/Closure")
         layout.separator()
         self.node_operator(layout, "NodeImplicitConversion")
+        if object_eevee_shader_nodes_poll(context):
+            self.instance_output_zone(layout, label="Instance Output Zone")
+            self.vertex_calculation_zone(layout, label="Vertex Calculation Zone")
+        self.node_operator(layout, "ShaderNodeVertexInterpolate", poll=object_eevee_shader_nodes_poll(context))
+        self.node_operator(layout, "ShaderNodeVertexSample", poll=object_eevee_shader_nodes_poll(context))
         self.repeat_zone(layout, label="Repeat")
         layout.separator()
         self.node_operator(layout, "GeometryNodeIndexSwitch")

@@ -15,6 +15,13 @@ void attrib_load(MeshVertex /*domain*/) {}
 void attrib_load(PointCloudPoint /*domain*/) {}
 void attrib_load(CurvesPoint /*domain*/) {}
 
+int nodetree_vertex_corner_index(int vertex_id)
+{
+  return vertex_id;
+}
+
+void nodetree_vertex_interpolate() {}
+
 /* Material graph connected to the displacement output. */
 float3 nodetree_displacement_vert(KernelGlobals & /*kg*/, ShadingData & /*sd*/)
 {

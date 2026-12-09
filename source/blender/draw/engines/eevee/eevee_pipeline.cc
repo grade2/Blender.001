@@ -540,7 +540,8 @@ void ForwardPipeline::transparent_add(const Object *ob,
                                       blender::Material *blender_mat,
                                       GPUMaterial *gpumat,
                                       PassMain::Sub *&r_prepass_subpass,
-                                      PassMain::Sub *&r_material_subpass)
+                                      PassMain::Sub *&r_material_subpass,
+                                      bool is_instance_output)
 {
   DRWState prepass_state = DRW_STATE_WRITE_DEPTH | DRW_STATE_CLIP_CONTROL_UNIT_RANGE |
                            inst_.film.depth.test_state;
@@ -548,7 +549,7 @@ void ForwardPipeline::transparent_add(const Object *ob,
   DRWState material_state = DRW_STATE_WRITE_COLOR | DRW_STATE_BLEND_TRANSPARENCY |
                             DRW_STATE_CLIP_CONTROL_UNIT_RANGE | inst_.film.depth.test_state;
 
-  if (blender_mat->blend_flag & MA_BL_CULL_BACKFACE) {
+  if (!is_instance_output && (blender_mat->blend_flag & MA_BL_CULL_BACKFACE)) {
     prepass_state |= DRW_STATE_CULL_BACK;
     material_state |= DRW_STATE_CULL_BACK;
   }
@@ -573,7 +574,7 @@ void ForwardPipeline::transparent_add(const Object *ob,
   const bool has_raycast = GPU_material_flag_get(gpumat, GPU_MATFLAG_RAYCAST);
 
   /* Prepass */
-  if (blender_mat->blend_flag & MA_BL_HIDE_BACKFACE) {
+  if (!is_instance_output && (blender_mat->blend_flag & MA_BL_HIDE_BACKFACE)) {
     PassMain::Sub *pass = &transparent_ps_.sub(GPU_material_get_name(gpumat), sorting_value);
     pass->state_set(prepass_state);
     pass->material_set(*inst_.manager, gpumat, true, inst_.anisotropic_filtering);

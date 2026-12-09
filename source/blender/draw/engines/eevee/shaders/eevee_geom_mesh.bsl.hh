@@ -65,7 +65,8 @@ struct GeomMeshVertIn {
   interp.N = normalize(obj.normal_object_to_world(vert_in.nor));
   if (pipe.use_velocity) [[static_branch]] {
     float3 prv, nxt;
-    geo_vel.local_position_deltas(vert_in.pos, vert_id, prv, nxt, resource_id);
+    geo_vel.local_position_deltas(
+        vert_in.pos, nodetree_vertex_corner_index(vert_id), prv, nxt, resource_id);
     /* FIXME(fclem): Evaluating before displacement avoid displacement being treated as motion but
      * ignores motion from animated displacement. Supporting animated displacement motion vectors
      * would require evaluating the nodetree multiple time with different nodetree UBOs evaluated
@@ -82,8 +83,9 @@ struct GeomMeshVertIn {
   ShadingData sd = init_globals(pipe, uni, interp, view, true, float4(0));
   init_globals_mesh(interp, sd, float3(0.0f));
 
-  attrib_load(MeshVertex{vert_in.pos, to_float3x3(obj.model_inverse), lP_orco});
+  attrib_load(MeshVertex{vert_in.pos, to_float3x3(obj.model_inverse), lP_orco, interp.N});
 
+  nodetree_vertex_interpolate();
   interp.P += nodetree_displacement_vert(kg, sd);
 
   if (pipe.use_clip_plane) [[static_branch]] {

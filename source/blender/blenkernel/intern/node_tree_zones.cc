@@ -9,6 +9,7 @@
 #include <iostream>
 
 #include "BKE_node.hh"
+#include "BKE_node_legacy_types.hh"
 #include "BKE_node_runtime.hh"
 #include "BKE_node_tree_zones.hh"
 
@@ -44,7 +45,26 @@ static Vector<std::unique_ptr<bNodeTreeZone>> find_zone_nodes(
   for (const bNodeZoneType *zone_type : zone_types) {
     zone_output_nodes.extend(tree.nodes_by_type(zone_type->output_idname));
   }
+  /* An unpaired shader boundary does not invalidate other zones. */
+  Set<const bNode *> paired_shader_outputs;
+  for (const bNodeZoneType *zone_type : zone_types) {
+    if (ELEM(zone_type->output_type,
+             SH_NODE_VERTEX_CALCULATION_OUTPUT,
+             SH_NODE_INSTANCE_OUTPUT_OUTPUT))
+    {
+      for (const bNode *input : tree.nodes_by_type(zone_type->input_idname)) {
+        if (const bNode *output = zone_type->get_corresponding_output(tree, *input)) {
+          paired_shader_outputs.add(output);
+        }
+      }
+    }
+  }
   for (const bNode *node : zone_output_nodes) {
+    if (ELEM(node->type_legacy, SH_NODE_VERTEX_CALCULATION_OUTPUT, SH_NODE_INSTANCE_OUTPUT_OUTPUT) &&
+        !paired_shader_outputs.contains(node))
+    {
+      continue;
+    }
     auto zone = std::make_unique<bNodeTreeZone>();
     zone->owner = &owner;
     zone->index = zones.size();

@@ -1,0 +1,186 @@
+# SPDX-FileCopyrightText: 2026 Blender Authors
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+"""Check the EEVEE Instance Output shader zone in a headless render.
+
+Run with --background --factory-startup --python-exit-code 1 --python <this script>.
+"""
+
+import math
+from pathlib import Path
+import tempfile
+
+import bpy
+from bpy_extras.object_utils import world_to_camera_view
+from mathutils import Vector
+
+
+SIZE = 96
+SOURCE = (1.6, -1.35, -4.0)
+FIRST_INSTANCE = (-2.2, 1.1, -3.5)
+STEP = 1.45
+NATIVE_RGB = (0.8, 0.05, 0.25)
+PROBES = (SOURCE,) + tuple(
+    (FIRST_INSTANCE[0] + STEP * index, *FIRST_INSTANCE[1:]) for index in range(4)
+)
+
+
+def make_scene():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.engine = 'BLENDER_EEVEE'
+    scene.eevee.taa_render_samples = 16
+    scene.eevee.use_raytracing = False
+    scene.render.resolution_x = scene.render.resolution_y = SIZE
+    scene.render.resolution_percentage = 100
+    scene.render.film_transparent = True
+    scene.render.image_settings.file_format = 'OPEN_EXR'
+    scene.render.image_settings.color_mode = 'RGBA'
+    scene.render.image_settings.color_depth = '32'
+
+    camera = bpy.data.cameras.new('Camera')
+    camera.type = 'ORTHO'
+    camera.ortho_scale = 6.0
+    scene.camera = bpy.data.objects.new(camera.name, camera)
+    scene.collection.objects.link(scene.camera)
+
+    mesh = bpy.data.meshes.new('Front-facing quad')
+    mesh.from_pydata([(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)], [], [(0, 1, 2, 3)])
+    mesh.update()
+    obj = bpy.data.objects.new(mesh.name, mesh)
+    obj.location = SOURCE
+    scene.collection.objects.link(obj)
+
+    material = bpy.data.materials.new('Native and instance surfaces')
+    material.use_backface_culling = False
+    mesh.materials.append(material)
+    tree = material.node_tree
+    tree.nodes.clear()
+    emission = tree.nodes.new('ShaderNodeEmission')
+    emission.inputs['Color'].default_value = (*NATIVE_RGB, 1)
+    output = tree.nodes.new('ShaderNodeOutputMaterial')
+    tree.links.new(emission.outputs[0], output.inputs['Surface'])
+    return scene, material
+
+
+def scale_add(tree, value, scale, add):
+    node = tree.nodes.new('ShaderNodeMath')
+    node.operation = 'MULTIPLY_ADD'
+    tree.links.new(value, node.inputs[0])
+    node.inputs[1].default_value = scale
+    node.inputs[2].default_value = add
+    return node.outputs[0]
+
+
+def make_zone(tree):
+    for name in ('ShaderNodeInstanceOutputInput', 'ShaderNodeInstanceOutputOutput'):
+        assert hasattr(bpy.types, name), f'{name} is not registered'
+    zone_input = tree.nodes.new('ShaderNodeInstanceOutputInput')
+    zone_output = tree.nodes.new('ShaderNodeInstanceOutputOutput')
+    assert zone_input.pair_with_output(zone_output), 'Instance Output pairing failed'
+    count = zone_input.inputs['Count']
+    assert count.type == 'INT' and count.default_value == 1, (count.type, count.default_value)
+    index = zone_input.outputs['Index']
+    instance_count = zone_input.outputs['Count']
+    assert zone_output.inputs['Surface'].type == 'SHADER'
+    assert zone_output.inputs['Position'].type == 'VECTOR'
+
+    # Position is an absolute world-space vertex position, offset from the source geometry.
+    geometry = tree.nodes.new('ShaderNodeNewGeometry')
+    offset = tree.nodes.new('ShaderNodeCombineXYZ')
+    delta = Vector(FIRST_INSTANCE) - Vector(SOURCE)
+    offset_x = scale_add(tree, index, STEP, delta.x)
+    tree.links.new(offset_x, offset.inputs['X'])
+    offset.inputs['Y'].default_value = delta.y
+    offset.inputs['Z'].default_value = delta.z
+    position = tree.nodes.new('ShaderNodeVectorMath')
+    position.operation = 'ADD'
+    tree.links.new(geometry.outputs['Position'], position.inputs[0])
+    tree.links.new(offset.outputs[0], position.inputs[1])
+    tree.links.new(position.outputs['Vector'], zone_output.inputs['Position'])
+
+    # Read Index and Count independently in the instance surface.
+    color = tree.nodes.new('ShaderNodeCombineColor')
+    tree.links.new(scale_add(tree, index, 0.25, 0.15), color.inputs['Red'])
+    tree.links.new(scale_add(tree, instance_count, 0.2, 0.1), color.inputs['Green'])
+    color.inputs['Blue'].default_value = 0.55
+    emission = tree.nodes.new('ShaderNodeEmission')
+    tree.links.new(color.outputs[0], emission.inputs['Color'])
+    tree.links.new(emission.outputs[0], zone_output.inputs['Surface'])
+    return count, zone_output, emission.outputs[0], geometry.outputs['Backfacing'], offset_x.node.inputs[2]
+
+
+def render_samples(scene, filepath):
+    bpy.context.view_layer.update()
+    coordinates = [world_to_camera_view(scene, scene.camera, Vector(point)) for point in PROBES]
+    scene.render.filepath = str(filepath)
+    assert bpy.ops.render.render(write_still=True) == {'FINISHED'}
+    image = bpy.data.images.load(str(filepath))
+    try:
+        assert tuple(image.size) == (SIZE, SIZE) and image.channels == 4
+        samples = []
+        for uv in coordinates:
+            x, y = int(uv.x * SIZE), int(uv.y * SIZE)
+            assert 0 <= x < SIZE and 0 <= y < SIZE, (x, y)
+            offset = 4 * (y * SIZE + x)
+            samples.append(tuple(image.pixels[offset:offset + 4]))
+        return samples
+    finally:
+        bpy.data.images.remove(image)
+
+
+def assert_samples(scene, filepath, label, native, count):
+    actual = render_samples(scene, filepath)
+    expected = [NATIVE_RGB if native else None]
+    expected.extend((0.15 + 0.25 * index, 0.1 + 0.2 * count, 0.55) if index < count else None
+                    for index in range(len(PROBES) - 1))
+    print(f'{label}: {actual}', flush=True)
+    for point, rgba, rgb in zip(PROBES, actual, expected):
+        assert all(map(math.isfinite, rgba)), (label, point, rgba)
+        if rgb is None:
+            assert rgba[3] < 0.01, (label, point, rgba, 'expected transparent')
+        else:
+            assert rgba[3] > 0.99 and all(abs(a - b) < 0.02 for a, b in zip(rgba, rgb)), (
+                label, point, rgba, rgb,
+            )
+
+
+def check_backfaces(scene, material, filepath, zone_output, emission, backfacing):
+    tree = material.node_tree
+    transparent = tree.nodes.new('ShaderNodeBsdfTransparent')
+    mix = tree.nodes.new('ShaderNodeMixShader')
+    tree.links.new(backfacing, mix.inputs[0])
+    tree.links.new(transparent.outputs[0], mix.inputs[1])
+    tree.links.new(emission, mix.inputs[2])
+    tree.links.new(mix.outputs[0], zone_output.inputs['Surface'])
+    assert_samples(scene, filepath, 'Transparent instance fronts', native=True, count=0)
+
+    scene.camera.location.z = -8.0
+    scene.camera.rotation_euler.x = math.pi
+    assert_samples(scene, filepath, 'Visible instance and native backs', native=True, count=3)
+    material.use_backface_culling = True
+    assert_samples(scene, filepath, 'Native backs culled, instance backs visible', native=False, count=3)
+
+
+def main():
+    scene, material = make_scene()
+    count, zone_output, emission, backfacing, offset_x = make_zone(material.node_tree)
+    with tempfile.TemporaryDirectory() as directory:
+        filepath = Path(directory) / 'instance_output.exr'
+        assert_samples(scene, filepath, 'Default Count = 1', native=True, count=1)
+        count.default_value = 0
+        assert_samples(scene, filepath, 'Count = 0', native=True, count=0)
+        count.default_value = 3
+        assert_samples(scene, filepath, 'Count = 3', native=True, count=3)
+        source = next(obj for obj in scene.objects if obj.type == 'MESH')
+        source.location.x += 50
+        offset_x.default_value -= 50
+        assert_samples(scene, filepath, 'Offscreen source, visible instances', native=False, count=3)
+        source.location.x = SOURCE[0]
+        offset_x.default_value = FIRST_INSTANCE[0] - SOURCE[0]
+        check_backfaces(scene, material, filepath, zone_output, emission, backfacing)
+
+
+if __name__ == '__main__':
+    main()

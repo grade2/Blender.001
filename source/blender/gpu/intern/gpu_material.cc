@@ -139,7 +139,8 @@ GPUMaterialFromNodeTreeResult GPU_material_from_nodetree(
     bool deferred_compilation,
     GPUCodegenCallbackFn callback,
     void *thunk,
-    GPUMaterialPassReplacementCallbackFn pass_replacement_cb)
+    GPUMaterialPassReplacementCallbackFn pass_replacement_cb,
+    int instance_output_node_id)
 {
   /* Search if this material is not already compiled. */
   for (LinkData &link : *gpumaterials) {
@@ -167,7 +168,8 @@ GPUMaterialFromNodeTreeResult GPU_material_from_nodetree(
   nodes::InlineShaderNodeTreeParams inline_params;
   inline_params.allow_preserving_repeat_zones = true;
   inline_params.target_engine_ = engine == GPU_MAT_EEVEE ? SHD_OUTPUT_EEVEE : SHD_OUTPUT_ALL;
-  nodes::inline_shader_node_tree(*ntree, *localtree, inline_params);
+  inline_params.instance_output_node_id = instance_output_node_id;
+  const bool inlined = nodes::inline_shader_node_tree(*ntree, *localtree, inline_params);
 
   for (nodes::InlineShaderNodeTreeParams::ErrorMessage &error : inline_params.r_error_messages) {
     result.errors.append({error.node,
@@ -175,7 +177,25 @@ GPUMaterialFromNodeTreeResult GPU_material_from_nodetree(
                           GPUMaterialFromNodeTreeResult::WarningType(error.type)});
   }
 
+  if (instance_output_node_id != 0 && !inlined) {
+    BKE_id_free(nullptr, &localtree->id);
+    MEM_delete(mat);
+    result.material = nullptr;
+    return result;
+  }
+
   ntreeGPUMaterialNodes(localtree, mat);
+
+  if (instance_output_node_id != 0) {
+    GPU_material_flag_set(mat, GPU_MATFLAG_TRANSPARENT);
+    if (GPUNodeLink *position = mat->graph.outlink_displacement) {
+      GPU_link(mat,
+               "node_instance_output_displacement",
+               position,
+               GPU_shading_data(),
+               &mat->graph.outlink_displacement);
+    }
+  }
 
   gpu_material_ramp_texture_build(mat);
   gpu_material_sky_texture_build(mat);

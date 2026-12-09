@@ -56,6 +56,7 @@ set(SRC
   nodes/node_shader_hueSatVal.cc
   nodes/node_shader_ibl.cc
   nodes/node_shader_ies_light.cc
+  nodes/node_shader_instance_output.cc
   nodes/node_shader_invert.cc
   nodes/node_shader_layer_weight.cc
   nodes/node_shader_light_accumulation.cc
@@ -112,7 +113,10 @@ set(SRC
   nodes/node_shader_vector_math.cc
   nodes/node_shader_vector_rotate.cc
   nodes/node_shader_vector_transform.cc
+  nodes/node_shader_vertex_calculation.cc
   nodes/node_shader_vertex_color.cc
+  nodes/node_shader_vertex_interpolate.cc
+  nodes/node_shader_vertex_sample.cc
   nodes/node_shader_volume_absorption.cc
   nodes/node_shader_volume_coefficients.cc
   nodes/node_shader_volume_info.cc
@@ -129,6 +133,7 @@ set(SRC
   node_shader_util.hh
 
   include/NOD_shader_raycast.hh
+  include/NOD_shader_vertex_calculation.hh
 )
 
 set(LIB
