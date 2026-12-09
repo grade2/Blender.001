@@ -7,6 +7,7 @@
  */
 
 #include "BLI_math_base_c.hh"
+#include "BLI_vector.hh"
 
 #include "GPU_capabilities.hh"
 #include "GPU_compute.hh"
@@ -182,6 +183,53 @@ void scatter_face_to_corner_gpu(const MeshRenderData &mr,
   dispatch_batched(shader, mr.faces_num);
   GPU_memory_barrier(GPU_BARRIER_VERTEX_ATTRIB_ARRAY | GPU_BARRIER_SHADER_STORAGE);
   GPU_shader_unbind();
+}
+
+gpu::VertBufPtr curvature_attribute_gpu(const MeshRenderData &mr,
+                                         MeshBufferCache &cache,
+                                         const GPUVertFormat &format)
+{
+  if (mr.extract_type == MeshExtractType::BMesh) {
+    gpu::VertBufPtr values(GPU_vertbuf_create_with_format(format));
+    GPU_vertbuf_data_alloc(*values, mr.corners_num);
+    values->data<float4>().fill(float4(0.0f));
+    return values;
+  }
+  gpu::VertBufPtr point_values = gpu::VertBufPtr(GPU_vertbuf_create_on_device(format, mr.verts_num));
+  gpu::VertBufPtr corner_values = gpu::VertBufPtr(GPU_vertbuf_create_on_device(format, mr.corners_num));
+  if (mr.verts_num == 0 || mr.corners_num == 0) return corner_values;
+
+  Vector<uint32_t> offsets(mr.verts_num + 1, 0);
+  for (const int corner : IndexRange(mr.corners_num)) offsets[mr.corner_verts[corner] + 1]++;
+  for (const int vertex : IndexRange(mr.verts_num)) offsets[vertex + 1] += offsets[vertex];
+  Vector<int2> adjacency(mr.corners_num);
+  Vector<uint32_t> cursor(offsets.as_span().drop_back(1));
+  for (const int face : IndexRange(mr.faces_num)) {
+    for (const int corner : mr.faces[face]) {
+      const int vertex = mr.corner_verts[corner];
+      adjacency[cursor[vertex]++] = int2(corner, face);
+    }
+  }
+  gpu::VertBufPtr adjacency_offsets = gpu::VertBuf::from_span(offsets.as_span());
+  gpu::VertBufPtr adjacency_data = gpu::VertBuf::from_span(adjacency.as_span());
+  gpu::VertBufPtr positions = gpu::VertBuf::from_span(mr.vert_positions);
+  gpu::Shader *shader = DRW_shader_mesh_curvature_get();
+  static std::mutex mutex;
+  std::scoped_lock lock(mutex);
+  GPU_shader_bind(shader);
+  GPU_vertbuf_bind_as_ssbo(positions.get(), 0);
+  GPU_vertbuf_bind_as_ssbo(&corner_verts_ensure(mr, cache), 1);
+  GPU_vertbuf_bind_as_ssbo(adjacency_offsets.get(), 2);
+  GPU_vertbuf_bind_as_ssbo(adjacency_data.get(), 3);
+  GPU_vertbuf_bind_as_ssbo(&face_offsets_ensure(mr, cache), 4);
+  GPU_vertbuf_bind_as_ssbo(point_values.get(), 5);
+  GPU_shader_uniform_1i(shader, "start", 0);
+  GPU_shader_uniform_1i(shader, "count", mr.verts_num);
+  dispatch_batched(shader, mr.verts_num);
+  GPU_memory_barrier(GPU_BARRIER_SHADER_STORAGE);
+  GPU_shader_unbind();
+  gather_vert_to_corner_gpu(mr, cache, *point_values, *corner_values);
+  return corner_values;
 }
 
 }  // namespace blender::draw

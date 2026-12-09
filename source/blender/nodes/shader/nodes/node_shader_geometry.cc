@@ -6,6 +6,8 @@
  * \ingroup shdnodes
  */
 
+#include <algorithm>
+
 #include "node_shader_util.hh"
 
 namespace blender {
@@ -23,6 +25,12 @@ static void node_declare(NodeDeclarationBuilder &b)
   b.add_output<decl::Float>("Backfacing"_ustr);
   b.add_output<decl::Float>("Pointiness"_ustr);
   b.add_output<decl::Float>("Random Per Island"_ustr);
+  b.add_output<decl::Float>("Geometric Curvature"_ustr, "Curvature"_ustr)
+      .description("Signed object-space mesh curvature in EEVEE: positive on convex regions, "
+                   "negative on concave regions, zero on flat regions");
+  b.add_output<decl::Float>("Fragment Curvature"_ustr)
+      .description("Signed curvature estimated from the local variation of the surface shading normal "
+                   "in EEVEE");
 }
 
 static int node_shader_gpu_geometry(GPUMaterial *mat,
@@ -40,11 +48,36 @@ static int node_shader_gpu_geometry(GPUMaterial *mat,
   const float val[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   GPUNodeLink *orco_link = out[2].hasoutput ? GPU_attribute(mat, CD_ORCO, "") : GPU_constant(val);
 
-  const bool success = GPU_stack_link(
-      mat, node, "node_geometry", in, out, orco_link, GPU_kernel_globals(), GPU_shading_data());
+  GPUNodeLink *curvature = out[9].hasoutput ?
+                               GPU_attribute(mat, CD_AUTO_FROM_NAME, ".geometry_curvature") :
+                               GPU_constant(val);
+  GPUNodeStack geometry_outputs[11];
+  std::copy_n(out, 10, geometry_outputs);
+  geometry_outputs[10] = {};
+  geometry_outputs[10].end = true;
+  if (!GPU_stack_link(mat,
+                                      node,
+                                      "node_geometry",
+                                      in,
+                      geometry_outputs,
+                      orco_link,
+                      GPU_kernel_globals(),
+                      GPU_shading_data(),
+                      curvature))
+  {
+    return false;
+  }
+  std::copy_n(geometry_outputs, 10, out);
+  if (out[10].hasoutput &&
+      !GPU_link(mat, "node_fragment_curvature", GPU_shading_data(), &out[10].link))
+  {
+    return false;
+  }
 
   for (const auto [i, sock] : node->outputs.enumerate()) {
-    node_shader_gpu_bump_tex_coord(mat, node, &out[i].link);
+    if (out[i].link) {
+      node_shader_gpu_bump_tex_coord(mat, node, &out[i].link);
+    }
     /* Normalize some vectors after dFdx/dFdy offsets.
      * This is the case for interpolated, non linear functions.
      * The resulting vector can still be a bit wrong but not as much.
@@ -61,7 +94,7 @@ static int node_shader_gpu_geometry(GPUMaterial *mat,
     }
   }
 
-  return success;
+  return true;
 }
 
 NODE_SHADER_MATERIALX_BEGIN

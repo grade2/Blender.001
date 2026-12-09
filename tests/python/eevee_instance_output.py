@@ -163,7 +163,42 @@ def check_backfaces(scene, material, filepath, zone_output, emission, backfacing
     assert_samples(scene, filepath, 'Native backs culled, instance backs visible', native=False, count=3)
 
 
+def check_live_edits():
+    scene, material = make_scene()
+    tree = material.node_tree
+    count, zone_output, emission, _, offset = make_zone(tree)
+    bpy.context.view_layer.update()
+    updates = set()
+
+    def record_updates(_scene, depsgraph):
+        updates.update(update.id.original for update in depsgraph.updates)
+
+    bpy.app.handlers.depsgraph_update_post.append(record_updates)
+    try:
+        count.default_value = 2
+        bpy.context.view_layer.update()
+        assert material in updates, 'Instance count edit did not update the material'
+
+        updates.clear()
+        offset.default_value += 0.5
+        bpy.context.view_layer.update()
+        assert material in updates, 'Instance position math edit did not update the material'
+
+        updates.clear()
+        emission.node.inputs['Strength'].default_value = 2.0
+        bpy.context.view_layer.update()
+        assert material in updates, 'Instance surface value edit did not update the material'
+
+        updates.clear()
+        tree.links.remove(zone_output.inputs['Surface'].links[0])
+        bpy.context.view_layer.update()
+        assert material in updates, 'Instance surface unlink did not update the material'
+    finally:
+        bpy.app.handlers.depsgraph_update_post.remove(record_updates)
+
+
 def main():
+    check_live_edits()
     scene, material = make_scene()
     count, zone_output, emission, backfacing, offset_x = make_zone(material.node_tree)
     with tempfile.TemporaryDirectory() as directory:

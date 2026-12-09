@@ -13,14 +13,11 @@
 #include "DNA_material_types.h"
 
 #include "BLI_span.hh"
-#include "BLI_stack.hh"
 #include "BLI_string.hh"
 #include "BLI_utildefines.hh"
 #include "BLI_vector.hh"
 
 #include "BKE_cryptomatte.hh"
-
-#include "CLG_log.h"
 
 #include "IMB_colormanagement.hh"
 
@@ -39,8 +36,6 @@
 namespace blender {
 
 using namespace blender::gpu::shader;
-
-static CLG_LogRef LOG = {"gpu.shader.vertex_zone"};
 
 /* -------------------------------------------------------------------- */
 /** \name Type > string conversion
@@ -245,16 +240,8 @@ void GPUCodegen::generate_attribs()
           break;
         default:
           iface_type = input_type = GPU_VEC4;
-          if (StringRef(attr.name) == ".vertex_sample_shading_normal") {
-            load_ss << " = ATTR_VERTEX_SAMPLE_SHADING(domain);\n";
-          }
-          else if (StringRef(attr.name) == ".vertex_sample_geometric_normal") {
-            load_ss << " = ATTR_VERTEX_SAMPLE_GEOMETRIC(domain, " << attr_name << ");\n";
-          }
-          else {
-            load_ss << " = attr_load_" << input_type << "(domain, " << attr_name << ", " << attr_n
-                    << ");\n";
-          }
+          load_ss << " = attr_load_" << input_type << "(domain, " << attr_name << ", " << attr_n
+                  << ");\n";
           break;
       }
     }
@@ -674,170 +661,9 @@ void GPUCodegen::set_unique_ids()
   }
 }
 
-/* Accept only function families that can run without fragment-specific state. */
-static bool vertex_interpolate_node_supported(const GPUNode &node, bool explicit_zone)
-{
-  const StringRef name(node.name);
-  if (node.zone_index != -1 ||
-      !(name.startswith("math_") || name.startswith("vector_math_") ||
-        name == "node_attribute" || name == "clamp_value" || name == "differentiate_texco" ||
-        ELEM(name,
-             "node_vertex_sample_float",
-             "node_vertex_sample_vector",
-             "node_vertex_sample_shading_normal",
-             "node_vertex_sample_geometric_normal") ||
-        (explicit_zone && (name.startswith("node_vertex_zone_input_") ||
-                           name.startswith("node_white_noise_") ||
-                           name.startswith("node_noise_tex_") ||
-                           ELEM(name, "combine_xyz", "separate_xyz", "mapping_mat4")))))
-  {
-    return false;
-  }
-  for (const GPUInput &input : node.inputs) {
-    if (input.is_zone_io || !ELEM(input.source,
-                                 GPU_SOURCE_OUTPUT,
-                                 GPU_SOURCE_ATTR,
-                                 GPU_SOURCE_CONSTANT,
-                                 GPU_SOURCE_UNIFORM))
-    {
-      return false;
-    }
-  }
-  return true;
-}
-
-void GPUCodegen::generate_vertex_interpolation()
-{
-  const GPUNodeTag surface_tags = GPU_NODE_TAG_SURFACE | GPU_NODE_TAG_AOV;
-  Set<const GPUNode *> vertex_nodes;
-  Set<const GPUNode *> crossings;
-  /* Keep the existing implicit dependencies of control-flow zones and extracted functions intact. */
-  bool has_control_flow = !graph.material_functions.is_empty();
-  for (const GPUNode &node : graph.nodes) {
-    has_control_flow |= (node.tag & surface_tags) && node.zone_index != -1;
-  }
-  for (const GPUNode &node : graph.nodes) {
-    if (!(node.tag & surface_tags)) {
-      continue;
-    }
-    const StringRef name(node.name);
-    const bool explicit_zone = name.startswith("node_vertex_zone_output_");
-    if (!explicit_zone &&
-        !ELEM(name, "node_vertex_interpolate_float", "node_vertex_interpolate_vector"))
-    {
-      continue;
-    }
-    if (has_control_flow || crossings.size() == create_info->vertex_interpolate_names.size()) {
-      if (explicit_zone) {
-        CLOG_WARN(&LOG, "Vertex Calculation output is zero: %s", has_control_flow ?
-                      "material control flow is unsupported" : "varying limit exceeded");
-      }
-      continue;
-    }
-    Set<const GPUNode *> dependencies;
-    Stack<const GPUNode *> pending;
-    const GPUInput *input = node.inputs.first();
-    if (input->source == GPU_SOURCE_OUTPUT) {
-      pending.push(input->link->output->node);
-    }
-    else if (!ELEM(input->source, GPU_SOURCE_ATTR, GPU_SOURCE_CONSTANT, GPU_SOURCE_UNIFORM)) {
-      if (explicit_zone) {
-        CLOG_WARN(&LOG, "Vertex Calculation output is zero: unsupported input source");
-      }
-      continue;
-    }
-    bool eligible = true;
-    while (!pending.is_empty()) {
-      const GPUNode *producer = pending.pop();
-      if (!dependencies.add(producer)) {
-        continue;
-      }
-      if (!vertex_interpolate_node_supported(*producer, explicit_zone)) {
-        if (explicit_zone) {
-          CLOG_WARN(&LOG, "Vertex Calculation output is zero: unsupported operation '%s'", producer->name);
-        }
-        eligible = false;
-        break;
-      }
-      for (const GPUInput &arg : producer->inputs) {
-        if (arg.source == GPU_SOURCE_OUTPUT) {
-          pending.push(arg.link->output->node);
-        }
-      }
-    }
-    if (eligible) {
-      crossings.add(&node);
-      vertex_nodes.add(&node);
-      for (const GPUNode *producer : dependencies) {
-        vertex_nodes.add(producer);
-      }
-    }
-  }
-  if (crossings.is_empty()) {
-    return;
-  }
-
-  Set<const GPUNode *> fragment_nodes;
-  Stack<const GPUNode *> pending;
-  if (graph.outlink_surface) {
-    pending.push(graph.outlink_surface->output->node);
-  }
-  for (const GPUNodeGraphOutputLink &aov : graph.outlink_aovs) {
-    pending.push(aov.outlink->output->node);
-  }
-  while (!pending.is_empty()) {
-    const GPUNode *node = pending.pop();
-    if (!fragment_nodes.add(node) || crossings.contains(node)) {
-      continue;
-    }
-    for (const GPUInput &input : node->inputs) {
-      if (input.link && input.link->output) {
-        pending.push(input.link->output->node);
-      }
-    }
-  }
-
-  std::stringstream vertex, fragment;
-  Set<StringRefNull> vertex_libraries, fragment_libraries;
-  auto *iface = MEM_new<StageInterfaceInfo>(__func__, "codegen_vertex_interpolate", "var_vertex");
-  create_info->vertex_interpolate_interface = iface;
-  output.vertex_interpolate_interface = iface;
-  int index = 0;
-  for (const GPUNode &node : graph.nodes) {
-    if (vertex_nodes.contains(&node)) {
-      node_serialize(vertex_libraries, vertex, &node);
-    }
-    if (crossings.contains(&node)) {
-      const GPUOutput *value = node.outputs.first();
-      auto &name = create_info->vertex_interpolate_names[index];
-      BLI_snprintf(name.data(), name.size(), "value%d", index);
-      index++;
-      iface->smooth(to_type(value->type), name.data());
-      vertex << "var_vertex." << name.data() << " = " << value << ";\n";
-      fragment << value->type << " " << value << " = var_vertex." << name.data() << ";\n";
-    }
-    else if (fragment_nodes.contains(&node)) {
-      node_serialize(fragment_libraries, fragment, &node);
-    }
-  }
-  if (graph.outlink_surface) {
-    fragment << "return " << graph.outlink_surface->output << ";\n";
-  }
-  else {
-    fragment << "return CLOSURE_DEFAULT;\n";
-  }
-  output.vertex_interpolate = {vertex.str(), set_to_vector_stable(vertex_libraries)};
-  output.surface_interpolated = {fragment.str(), set_to_vector_stable(fragment_libraries)};
-  for (const GPUGraphOutput *stage : {&output.vertex_interpolate, &output.surface_interpolated}) {
-    BLI_hash_mm2a_add(&hm2a_, reinterpret_cast<const uchar *>(stage->serialized.data()),
-                      stage->serialized.size());
-  }
-}
-
 void GPUCodegen::generate_graphs()
 {
   set_unique_ids();
-  generate_vertex_interpolation();
 
   output.surface = graph_serialize(
       GPU_NODE_TAG_SURFACE | GPU_NODE_TAG_AOV, graph.outlink_surface, "CLOSURE_DEFAULT");

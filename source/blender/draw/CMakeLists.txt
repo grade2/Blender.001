@@ -355,6 +355,7 @@ set(SHADER_SRC_DRAW
   intern/shaders/draw_intersect.bsl.hh
   intern/shaders/draw_math_geom.bsl.hh
   intern/shaders/draw_mesh_to_corner.bsl.hh
+  intern/shaders/draw_mesh_curvature.bsl.hh
   intern/shaders/draw_mesh_compress.bsl.hh
   intern/shaders/draw_model_lib.glsl
   intern/shaders/draw_model.bsl.hh

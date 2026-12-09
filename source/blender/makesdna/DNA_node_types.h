@@ -3586,31 +3586,6 @@ struct NodeGeometryRepeatOutput {
 #endif
 };
 
-struct NodeShaderVertexCalculationInput {
-  DNA_DEFINE_CXX_METHODS(NodeShaderVertexCalculationInput)
-
-  /** Identifier of the paired output node in the same tree. */
-  int32_t output_node_id = 0;
-};
-
-struct NodeShaderVertexCalculationItem {
-  char *name = nullptr;
-  eNodeSocketDatatype socket_type = {};
-  char _pad[2] = {};
-  /** Stable socket identifier, independent of the item's name and position. */
-  int identifier = 0;
-};
-
-struct NodeShaderVertexCalculationOutput {
-  DNA_DEFINE_CXX_METHODS(NodeShaderVertexCalculationOutput)
-
-  NodeShaderVertexCalculationItem *items = nullptr;
-  int items_num = 0;
-  int active_index = 0;
-  int next_identifier = 0;
-  char _pad[4] = {};
-};
-
 struct NodeShaderInstanceOutputInput {
   DNA_DEFINE_CXX_METHODS(NodeShaderInstanceOutputInput)
 

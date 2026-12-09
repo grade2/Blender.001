@@ -336,6 +336,10 @@ void gather_vert_to_corner_gpu(const MeshRenderData &mr,
                                MeshBufferCache &cache,
                                gpu::VertBuf &src,
                                gpu::VertBuf &dst);
+
+gpu::VertBufPtr curvature_attribute_gpu(const MeshRenderData &mr,
+                                         MeshBufferCache &cache,
+                                         const GPUVertFormat &format);
 void gather_edge_to_corner_gpu(const MeshRenderData &mr,
                                MeshBufferCache &cache,
                                gpu::VertBuf &src,

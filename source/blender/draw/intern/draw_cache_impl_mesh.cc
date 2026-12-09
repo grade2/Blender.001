@@ -8,16 +8,13 @@
  * \brief Mesh API for render engines
  */
 
-#include <algorithm>
 #include <array>
-#include <mutex>
 #include <optional>
 
 #include "MEM_guardedalloc.h"
 
 #include "BLI_index_range.hh"
 #include "BLI_listbase.hh"
-#include "BLI_math_base_c.hh"
 #include "BLI_span.hh"
 #include "BLI_string_ref.hh"
 
@@ -40,17 +37,12 @@
 #include "DEG_depsgraph_query.hh"
 
 #include "GPU_batch.hh"
-#include "GPU_capabilities.hh"
-#include "GPU_compute.hh"
 #include "GPU_material.hh"
-#include "GPU_state.hh"
 
 #include "DRW_render.hh"
 
 #include "draw_cache_extract.hh"
 #include "draw_cache_inline.hh"
-#include "draw_defines.hh"
-#include "draw_shader.hh"
 #include "draw_subdivision.hh"
 
 #include "draw_cache_impl.hh" /* own include */
@@ -67,17 +59,6 @@ namespace blender::draw {
 #define TRIS_PER_MAT_INDEX BUFFER_LEN
 
 static void mesh_batch_cache_clear(MeshBatchCache &cache);
-
-static constexpr StringRef vertex_sample_geometric_normal = ".vertex_sample_geometric_normal";
-
-static void discard_vertex_sample_batches(MeshBatchCache &cache)
-{
-  for (MeshBatchCache::VertexSampleBatch &entry : cache.vertex_sample_batches.values()) {
-    MEM_SAFE_DELETE(entry.batch);
-  }
-  cache.vertex_sample_batches.clear();
-  cache.vertex_sampling_requested = false;
-}
 
 static void discard_buffers(MeshBatchCache &cache,
                             const Span<VBOType> vbos,
@@ -119,17 +100,6 @@ static void discard_buffers(MeshBatchCache &cache,
       MEM_SAFE_DELETE(((Batch **)&cache.batch)[i]);
       cache.batch_ready &= ~DRWBatchFlag(uint64_t(1u) << i);
     }
-  }
-
-  /* Expanded batches own copies of their inputs, so pointer checks cannot identify them. */
-  const gpu::IndexBufPtr *surface_tris = cache.final.buff.ibos.lookup_ptr(IBOType::Tris);
-  if (!cache.vertex_sample_batches.is_empty() &&
-      ((surface_tris && buffer_ptrs.contains(surface_tris->get())) ||
-       std::any_of(cache.surface_per_mat.begin(), cache.surface_per_mat.end(), [&](Batch *batch) {
-         return batch && batch_contains_data(*batch->gpu_batch());
-       })))
-  {
-    discard_vertex_sample_batches(cache);
   }
 
   if (!cache.surface_per_mat.is_empty()) {
@@ -246,7 +216,8 @@ static void mesh_cd_calc_used_gpu_layers(const Object &object,
       }
 
       StringRef name = gpu_attr.name;
-      if (gpu_attr.type == CD_AUTO_FROM_NAME && name == vertex_sample_geometric_normal) {
+      if (gpu_attr.type == CD_AUTO_FROM_NAME && name == ".geometry_curvature") {
+        drw_attributes_add_request(r_attributes, name);
         continue;
       }
 
@@ -655,8 +626,6 @@ static void mesh_batch_cache_clear(MeshBatchCache &cache)
   mesh_batch_cache_discard_shaded_tri(cache);
   mesh_batch_cache_discard_uvedit(cache);
   cache.surface_per_mat = {};
-  discard_vertex_sample_batches(cache);
-  cache.surface_per_mat_with_vertex_sampling = {};
   cache.mat_len = 0;
 
   cache.batch_ready = DRWBatchFlag(0);
@@ -818,39 +787,7 @@ Span<Batch *> DRW_mesh_batch_cache_get_surface_shaded(Object &object,
 
   mesh_batch_cache_request_surface_batches(mesh, cache);
 
-  bool use_vertex_sampling = false;
-  for (const int i : materials.index_range()) {
-    if (!materials[i] || !cache.surface_per_mat[i]) {
-      continue;
-    }
-    for (const GPUMaterialAttribute &attr : GPU_material_attributes(materials[i])) {
-      if (attr.type != CD_AUTO_FROM_NAME || StringRef(attr.name) != vertex_sample_geometric_normal)
-      {
-        continue;
-      }
-      if (!use_vertex_sampling) {
-        if (cache.surface_per_mat_with_vertex_sampling.is_empty()) {
-          cache.surface_per_mat_with_vertex_sampling.reinitialize(cache.mat_len);
-        }
-        cache.surface_per_mat_with_vertex_sampling.as_mutable_span().copy_from(
-            cache.surface_per_mat);
-        use_vertex_sampling = true;
-      }
-      MeshBatchCache::VertexSampleBatch &entry = cache.vertex_sample_batches.lookup_or_add_default(
-          i);
-      if (!entry.batch) {
-        /* The reserved CD_AUTO_FROM_NAME attribute has a stable generated input name. */
-        entry.normal_input_name = attr.input_name;
-      }
-      BLI_assert(entry.normal_input_name == attr.input_name);
-      entry.requested = true;
-      cache.surface_per_mat_with_vertex_sampling[i] = DRW_batch_request(&entry.batch);
-      break;
-    }
-  }
-  cache.vertex_sampling_requested |= use_vertex_sampling;
-  return use_vertex_sampling ? cache.surface_per_mat_with_vertex_sampling.as_span() :
-                               cache.surface_per_mat.as_span();
+  return cache.surface_per_mat;
 }
 
 Span<Batch *> DRW_mesh_batch_cache_get_surface_texpaint(Object &object, Mesh &mesh)
@@ -1160,101 +1097,6 @@ static void init_empty_dummy_batch(gpu::Batch &batch)
   GPU_batch_vertbuf_add(&batch, vbo, true);
 }
 
-static void init_vertex_sample_batch(gpu::Batch &batch,
-                                     const gpu::Batch &indexed,
-                                     gpu::IndexBuf &tris_ibo,
-                                     const char *normal_name)
-{
-  BLI_assert(indexed.elem);
-  const int vertex_len = indexed.elem->index_len_get();
-  if (vertex_len == 0) {
-    GPU_batch_init(&batch, GPU_PRIM_TRIS, nullptr, nullptr);
-    init_empty_dummy_batch(batch);
-    return;
-  }
-
-  /* Keep the position, geometric normal and original corner ID in one buffer. In particular,
-   * velocity can still index its regular, non-expanded position buffers by the corner ID. */
-  GPUVertFormat format = {};
-  GPU_vertformat_attr_add(&format, "pos", gpu::VertAttrType::SFLOAT_32_32_32);
-  GPU_vertformat_attr_add(&format, normal_name, gpu::VertAttrType::SFLOAT_32_32_32_32);
-  GPU_vertformat_attr_add(&format, "vertex_sample_corner_index", gpu::VertAttrType::UINT_32);
-  gpu::VertBuf *positions = GPU_vertbuf_create_on_device(format, vertex_len);
-  BLI_assert(positions->format.stride == 32);
-  GPU_batch_init(&batch, GPU_PRIM_TRIS, nullptr, nullptr);
-
-  /* Like the other mesh extraction shaders, protect the mutable shader bindings across drawing
-   * contexts. */
-  static std::mutex mutex;
-  std::scoped_lock lock(mutex);
-  gpu::Shader *shader = DRW_shader_mesh_sample_triangles_get();
-  GPU_shader_bind(shader);
-  /* Subdivision may have written the source IBO even when no VBO needed extraction. */
-  GPU_memory_barrier(GPU_BARRIER_SHADER_STORAGE);
-  GPU_indexbuf_bind_as_ssbo(&tris_ibo, 1);
-  GPU_shader_uniform_1i(shader, "index_start", indexed.elem->index_start_get());
-  GPU_shader_uniform_1b(shader, "index_16bit", !indexed.elem->is_32bit());
-  GPU_shader_uniform_1i(shader, "index_base", indexed.elem->index_base_get());
-  const int64_t max_batch_size = int64_t(GPU_max_work_group_count(0)) *
-                                 DRW_MESH_TO_CORNER_GROUP_SIZE;
-  const auto dispatch = [&](const int size) {
-    for (int start = 0; start < size;) {
-      const int count = std::min(int64_t(size - start), max_batch_size);
-      GPU_shader_uniform_1i(shader, "start", start);
-      GPU_shader_uniform_1i(shader, "count", count);
-      GPU_compute_dispatch(shader, divide_ceil_u(count, DRW_MESH_TO_CORNER_GROUP_SIZE), 1, 1);
-      start += count;
-    }
-  };
-
-  /* The indexed material batch binds its position as the second VBO. */
-  gpu::VertBuf &source_positions = *indexed.verts[1];
-  BLI_assert(source_positions.format.stride == sizeof(float3));
-  GPU_shader_uniform_1b(shader, "positions", true);
-  GPU_vertbuf_bind_as_ssbo(&source_positions, 0);
-  GPU_vertbuf_bind_as_ssbo(positions, 2);
-  dispatch(vertex_len / 3);
-
-  GPU_shader_uniform_1b(shader, "positions", false);
-  for (const int i : IndexRange(GPU_BATCH_VBO_MAX_LEN)) {
-    gpu::VertBuf *src = indexed.verts[i];
-    if (!src) {
-      break;
-    }
-    if (src == &source_positions) {
-      GPU_batch_vertbuf_add(&batch, positions, true);
-      continue;
-    }
-    const GPUVertFormat &src_format = src->format;
-    gpu::VertBuf *dst = GPU_vertbuf_create_on_device(src_format, vertex_len);
-    GPU_batch_vertbuf_add(&batch, dst, true);
-    GPU_vertbuf_bind_as_ssbo(src, 0);
-    GPU_vertbuf_bind_as_ssbo(dst, 2);
-    GPU_shader_uniform_1i(shader, "src_len", src->vertex_len);
-    const auto gather = [&](const int stride, const int src_offset, const int dst_offset) {
-      BLI_assert(stride % 4 == 0);
-      GPU_shader_uniform_1i(shader, "words_per_vertex", stride / 4);
-      GPU_shader_uniform_1i(shader, "src_offset", src_offset);
-      GPU_shader_uniform_1i(shader, "dst_offset", dst_offset);
-      dispatch(vertex_len);
-    };
-    if (src_format.deinterleaved) {
-      /* UV and tangent layers are stored as consecutive, independently packed planes. */
-      int element_offset = 0;
-      for (const int attr : IndexRange(src_format.attr_len)) {
-        const int stride = src_format.attrs[attr].type.size();
-        gather(stride, element_offset * src->vertex_len, element_offset * vertex_len);
-        element_offset += stride / 4;
-      }
-    }
-    else {
-      gather(src_format.stride, 0, 0);
-    }
-  }
-  GPU_memory_barrier(GPU_BARRIER_VERTEX_ATTRIB_ARRAY | GPU_BARRIER_SHADER_STORAGE);
-  GPU_shader_unbind();
-}
-
 void DRW_mesh_batch_cache_create_requested(TaskGraph &task_graph,
                                            Object &ob,
                                            Mesh &mesh,
@@ -1347,9 +1189,6 @@ void DRW_mesh_batch_cache_create_requested(TaskGraph &task_graph,
       for (int i = 0; i < cache.mat_len; i++) {
         Batch::clear(cache.surface_per_mat[i]);
       }
-      for (MeshBatchCache::VertexSampleBatch &entry : cache.vertex_sample_batches.values()) {
-        Batch::clear(entry.batch);
-      }
       Batch::clear(cache.batch.surface);
       Batch::clear(cache.batch.sculpt_overlays);
       cache.batch_ready &= ~(MBC_SURFACE | MBC_SURFACE_PER_MAT | MBC_SCULPT_OVERLAYS);
@@ -1394,18 +1233,8 @@ void DRW_mesh_batch_cache_create_requested(TaskGraph &task_graph,
     }
   }
 
-  bool create_vertex_sample_batches = false;
-  if (cache.vertex_sampling_requested) {
-    for (MeshBatchCache::VertexSampleBatch &entry : cache.vertex_sample_batches.values()) {
-      entry.requested &= !(entry.batch->gpu_batch()->flag & GPU_BATCH_INIT);
-      create_vertex_sample_batches |= entry.requested;
-    }
-    cache.vertex_sampling_requested = false;
-  }
-
   /* Second chance to early out */
-  if ((batch_requested & ~cache.batch_ready) == 0 && !cache.surface_blas_requested &&
-      !create_vertex_sample_batches)
+  if ((batch_requested & ~cache.batch_ready) == 0 && !cache.surface_blas_requested)
   {
     return;
   }
@@ -1968,19 +1797,6 @@ void DRW_mesh_batch_cache_create_requested(TaskGraph &task_graph,
         GPU_batch_vertbuf_add(
             gpu_batch, buffers.vbos.lookup(VBOType(int8_t(VBOType::Attr0) + i)).get(), false);
       }
-    }
-  }
-
-  if (create_vertex_sample_batches) {
-    gpu::IndexBuf &tris_ibo = *cache.final.buff.ibos.lookup(IBOType::Tris);
-    for (auto [material, entry] : cache.vertex_sample_batches.items()) {
-      if (entry.requested) {
-        init_vertex_sample_batch(*entry.batch->gpu_batch(),
-                                 *cache.surface_per_mat[material]->gpu_batch(),
-                                 tris_ibo,
-                                 entry.normal_input_name.c_str());
-      }
-      entry.requested = false;
     }
   }
 

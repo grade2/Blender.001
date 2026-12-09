@@ -299,16 +299,6 @@ struct MeshBatchCache {
   Array<gpu::IndexBufPtr> tris_per_mat;
   Array<Batch *> surface_per_mat;
 
-  struct VertexSampleBatch {
-    Batch *batch = nullptr;
-    std::string normal_input_name;
-    bool requested = false;
-  };
-  Map<int, VertexSampleBatch, 0> vertex_sample_batches;
-  /* Material slots select the ordinary or expanded batch for the current request. */
-  Array<Batch *> surface_per_mat_with_vertex_sampling;
-  bool vertex_sampling_requested = false;
-
   gpu::BottomLevelAS *surface_blas;
 
   DRWSubdivCache *subdiv_cache;

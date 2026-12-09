@@ -351,7 +351,7 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
   Vector<GPUMaterial *, 8> instance_materials;
   for (const InstanceOutputDraw &draw : instance_outputs) {
     /* Mesh attributes accumulate across requests. Each request selects the right batch for this
-     * shader (including any Vertex Sample inputs). The native batch span is no longer needed. */
+     * shader. The native batch span is no longer needed. */
     slot_materials[draw.material_slot] = draw.gpu_material;
     const Span<draw::Batch *> batches = DRW_cache_object_surface_material_get(
         ob_handle.object, slot_materials);

@@ -161982,6 +161982,14 @@ msgid "Random Per Island"
 msgstr "各孤岛随机"
 
 
+msgid "Geometric Curvature"
+msgstr "几何曲率"
+
+
+msgid "Fragment Curvature"
+msgstr "片元曲率"
+
+
 msgid "Is Strand"
 msgstr "是发股"
 

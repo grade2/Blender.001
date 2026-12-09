@@ -15,7 +15,6 @@ struct MeshVertex {
 
   /* Default derived from local position. */
   float3 orco_default;
-  float3 shading_normal;
 };
 
 struct PointCloudPoint {

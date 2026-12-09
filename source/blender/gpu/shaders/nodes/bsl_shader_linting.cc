@@ -161,8 +161,6 @@
 #include "gpu_shader_material_vector_math.bsl.hh"              /* IWYU pragma: export */
 #include "gpu_shader_material_vector_rotate.bsl.hh"            /* IWYU pragma: export */
 #include "gpu_shader_material_vertex_color.bsl.hh"             /* IWYU pragma: export */
-#include "gpu_shader_material_vertex_interpolate.bsl.hh"       /* IWYU pragma: export */
-#include "gpu_shader_material_vertex_sample.bsl.hh"          /* IWYU pragma: export */
 #include "gpu_shader_material_volume_absorption.bsl.hh"        /* IWYU pragma: export */
 #include "gpu_shader_material_volume_coefficients.bsl.hh"      /* IWYU pragma: export */
 #include "gpu_shader_material_volume_principled.bsl.hh"        /* IWYU pragma: export */

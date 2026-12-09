@@ -1625,7 +1625,6 @@ class NodeTreeMainUpdater {
   void update_link_validation(bNodeTree &ntree)
   {
     const bNodeTreeZones *fallback_zones = nullptr;
-    const bNodeTreeZones *shader_zones = ntree.type == NTREE_SHADER ? ntree.zones() : nullptr;
     if (ELEM(ntree.type, NTREE_GEOMETRY, NTREE_SHADER, NTREE_COMPOSIT) && !ntree.zones() &&
         ntree.runtime->last_valid_zones)
     {
@@ -1696,19 +1695,6 @@ class NodeTreeMainUpdater {
           link.flag &= ~NODE_LINK_VALID;
           ntree.runtime->link_errors.add(
               NodeLinkKey{link}, NodeLinkError{TIP_("Links can only go into a zone but not out")});
-          continue;
-        }
-      }
-      if (shader_zones) {
-        const bNodeTreeZone *from_zone = shader_zones->get_zone_by_socket(*link.fromsock);
-        const bNodeTreeZone *to_zone = shader_zones->get_zone_by_socket(*link.tosock);
-        if (to_zone && from_zone != to_zone &&
-            to_zone->output_node()->type_legacy == SH_NODE_VERTEX_CALCULATION_OUTPUT)
-        {
-          link.flag &= ~NODE_LINK_VALID;
-          ntree.runtime->link_errors.add(
-              NodeLinkKey{link},
-              NodeLinkError{TIP_("Connect external values through the Vertex Calculation Input")});
           continue;
         }
       }
@@ -1852,6 +1838,19 @@ class NodeTreeMainUpdater {
       for (const bNodeSocket *socket : node->input_sockets()) {
         if (!STREQ(socket->idname, "NodeSocketVirtual")) {
           sockets.append(socket);
+        }
+      }
+    }
+    if (tree.type == NTREE_SHADER) {
+      if (const bNodeTreeZones *zones = tree.zones()) {
+        for (const bNodeTreeZone *zone : zones->root_zones) {
+          const bNode *input = zone->input_node();
+          const bNode *output = zone->output_node();
+          if (input && output && output->type_legacy == SH_NODE_INSTANCE_OUTPUT_OUTPUT) {
+            /* Instance draws consume Count even when neither output of the input node is linked. */
+            sockets.extend(input->input_sockets());
+            sockets.extend(output->input_sockets());
+          }
         }
       }
     }

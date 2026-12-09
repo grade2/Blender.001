@@ -196,6 +196,9 @@ gpu::VertBufPtr extract_attribute(const MeshRenderData &mr,
                                   MeshBufferCache &cache,
                                   const StringRef name)
 {
+  if (name == ".geometry_curvature") {
+    return curvature_attribute_gpu(mr, cache, attribute_vbo_format(mr, name, bke::AttrType::ColorFloat));
+  }
   if (mr.extract_type == MeshExtractType::BMesh) {
     const BMDataLayerLookup attr = BM_data_layer_lookup(*mr.bm, name);
     if (!attr) {
@@ -223,7 +226,11 @@ gpu::VertBufPtr extract_attribute_subdiv(const MeshRenderData &mr,
    * corners. The compute shader only expects floats. */
   gpu::VertBufPtr coarse_vbo;
   bke::AttrType type;
-  if (mr.extract_type == MeshExtractType::BMesh) {
+  if (name == ".geometry_curvature") {
+    type = bke::AttrType::ColorFloat;
+    coarse_vbo = curvature_attribute_gpu(mr, cache, init_format_for_attribute(type, "data"));
+  }
+  else if (mr.extract_type == MeshExtractType::BMesh) {
     const BMDataLayerLookup attr = BM_data_layer_lookup(*mr.bm, name);
     if (!attr) {
       return {};

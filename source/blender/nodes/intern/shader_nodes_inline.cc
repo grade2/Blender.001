@@ -619,40 +619,11 @@ class ShaderNodesInliner {
          zone = zone->parent_zone)
     {
       /* These zones do not introduce a separate compute context. */
-      if (!ELEM(zone->output_node()->type_legacy,
-                SH_NODE_VERTEX_CALCULATION_OUTPUT,
-                SH_NODE_INSTANCE_OUTPUT_OUTPUT))
-      {
+      if (zone->output_node()->type_legacy != SH_NODE_INSTANCE_OUTPUT_OUTPUT) {
         context = parent_zone_contexts_.lookup(context);
       }
     }
     return context;
-  }
-
-  bool vertex_calculation_zone_is_nested(const NodeInContext &node,
-                                         const bke::bNodeTreeZone &zone) const
-  {
-    const auto contains_vertex_zone = [](const bke::bNodeTreeZone *parent) {
-      for (; parent; parent = parent->parent_zone) {
-        if (parent->output_node()->type_legacy == SH_NODE_VERTEX_CALCULATION_OUTPUT) {
-          return true;
-        }
-      }
-      return false;
-    };
-    if (contains_vertex_zone(zone.parent_zone)) {
-      return true;
-    }
-    for (const ComputeContext *context = node.context; context; context = context->parent()) {
-      if (const auto *group_context = dynamic_cast<const bke::GroupNodeComputeContext *>(context)) {
-        const bNode *group_node = group_context->node();
-        const bke::bNodeTreeZones *zones = group_node->owner_tree().zones();
-        if (zones && contains_vertex_zone(zones->get_zone_by_node(group_node->identifier))) {
-          return true;
-        }
-      }
-    }
-    return false;
   }
 
   void handle_output_socket(const SocketInContext &socket)
@@ -680,30 +651,6 @@ class ShaderNodesInliner {
     if (node->type_legacy == SH_NODE_INSTANCE_OUTPUT_INPUT) {
       this->handle_output_socket__instance_input(socket);
       return;
-    }
-    if (ELEM(node->type_legacy, SH_NODE_VERTEX_CALCULATION_INPUT, SH_NODE_VERTEX_CALCULATION_OUTPUT)) {
-      const bke::bNodeTreeZones *zones = node->owner_tree().zones();
-      const bke::bNodeTreeZone *zone = zones ? zones->get_zone_by_node(node->identifier) : nullptr;
-      if (!zone) {
-        this->store_socket_value_fallback(socket);
-        this->report_error(node,
-                           TIP_("Connect and pair the Vertex Calculation zone boundaries"),
-                           NodeWarningType::Error);
-        return;
-      }
-      if (this->vertex_calculation_zone_is_nested(node, *zone)) {
-        this->store_socket_value_fallback(socket);
-        this->report_error(node,
-                           TIP_("Vertex Calculation zones cannot be nested"),
-                           NodeWarningType::Error);
-        return;
-      }
-      if (node->type_legacy == SH_NODE_VERTEX_CALCULATION_INPUT) {
-        /* Only the output boundary is needed for GPU stage partitioning. The input
-         * is a passthrough and cannot retain its editor-side pairing ID after flattening. */
-        this->forward_value_or_schedule(socket, node.input_socket(socket->index()));
-        return;
-      }
     }
     if (node->is_type("GeometryNodeRepeatOutput"_ustr)) {
       if (this->should_preserve_repeat_zone_node(node.context, *node)) {

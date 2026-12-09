@@ -11,6 +11,7 @@
 void node_geometry(float3 orco_attr,
                    KernelGlobals &kg,
                    ShadingData &sd,
+                   float4 curvature_attr,
                    float3 &position,
                    float3 &normal,
                    float3 &tangent,
@@ -19,7 +20,8 @@ void node_geometry(float3 orco_attr,
                    float3 &parametric,
                    float &backfacing,
                    float &pointiness,
-                   float &random_per_island)
+                   float &random_per_island,
+                   float &curvature)
 {
   /* handle perspective/orthographic */
   incoming = coordinate_impl(kg, sd, sd.P, sd.N).incoming;
@@ -39,4 +41,27 @@ void node_geometry(float3 orco_attr,
   backfacing = (FrontFacing) ? 0.0f : 1.0f;
   pointiness = 0.5f;
   random_per_island = 0.0f;
+  curvature = curvature_attr.x;
+}
+
+[[node]]
+void node_fragment_curvature(const ShadingData &sd, float &curvature)
+{
+  curvature = 0.0f;
+#if defined(GPU_FRAGMENT_SHADER) || defined(GLSL_CPP_STUBS)
+  const float3 px = gpu_dfdx(sd.P);
+  const float3 py = gpu_dfdy(sd.P);
+  const float3 nx = gpu_dfdx(sd.N);
+  const float3 ny = gpu_dfdy(sd.N);
+  const float xx = dot(px, px);
+  const float xy = dot(px, py);
+  const float yy = dot(py, py);
+  const float3 area = cross(px, py);
+  const float determinant = dot(area, area);
+  if (determinant > max(xx * yy * 1e-6f, 1e-30f)) {
+    /* Half the trace of the normal derivative in the surface tangent metric. */
+    curvature = 0.5f * (yy * dot(px, nx) + xx * dot(py, ny) -
+                        xy * (dot(px, ny) + dot(py, nx))) / determinant;
+  }
+#endif
 }

@@ -144,25 +144,6 @@ class LightIterInternalZoneType : public bke::bNodeZoneType {
   }
 };
 
-class VertexCalculationZoneType : public bke::bNodeZoneType {
- public:
-  VertexCalculationZoneType()
-  {
-    this->input_idname = "ShaderNodeVertexCalculationInput"_ustr;
-    this->output_idname = "ShaderNodeVertexCalculationOutput"_ustr;
-    this->input_type = SH_NODE_VERTEX_CALCULATION_INPUT;
-    this->output_type = SH_NODE_VERTEX_CALCULATION_OUTPUT;
-    this->theme_id = TH_NODE_ZONE_REPEAT;
-  }
-
-  const int &get_corresponding_output_id(const bNode &input_bnode) const override
-  {
-    BLI_assert(input_bnode.type_legacy == this->input_type);
-    return static_cast<const NodeShaderVertexCalculationInput *>(input_bnode.storage)
-        ->output_node_id;
-  }
-};
-
 class InstanceOutputZoneType : public bke::bNodeZoneType {
  public:
   InstanceOutputZoneType()
@@ -185,8 +166,6 @@ static void register_zone_types()
 {
   static InstanceOutputZoneType instance_output_zone_type;
   bke::register_node_zone_type(instance_output_zone_type);
-  static VertexCalculationZoneType vertex_calculation_zone_type;
-  bke::register_node_zone_type(vertex_calculation_zone_type);
   static SimulationZoneType simulation_zone_type;
   static RepeatZoneType repeat_zone_type;
   static ForeachGeometryElementZoneType foreach_geometry_element_zone_type;

@@ -27,10 +27,6 @@
 
 namespace blender {
 
-namespace gpu::shader {
-struct StageInterfaceInfo;
-}
-
 struct GHash;
 struct GPUMaterial;
 struct GPUInput;
@@ -619,9 +615,6 @@ struct GPUCodegenOutput {
   /* Node-tree functions calls. */
   GPUGraphOutput displacement;
   GPUGraphOutput surface;
-  GPUGraphOutput vertex_interpolate;
-  GPUGraphOutput surface_interpolated;
-  gpu::shader::StageInterfaceInfo *vertex_interpolate_interface = nullptr;
   GPUGraphOutput volume;
   GPUGraphOutput thickness;
   GPUGraphOutput composite;

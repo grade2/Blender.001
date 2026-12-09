@@ -40,8 +40,6 @@ struct GPUCodegenCreateInfo : ShaderCreateInfo {
 
   /** Optional generated interface. */
   StageInterfaceInfo *interface_generated = nullptr;
-  StageInterfaceInfo *vertex_interpolate_interface = nullptr;
-  std::array<std::array<char, 8>, 8> vertex_interpolate_names{};
   /** Optional name buffer containing names referenced by StringRefNull. */
   NameBuffer name_buffer;
 
@@ -50,7 +48,6 @@ struct GPUCodegenCreateInfo : ShaderCreateInfo {
   ~GPUCodegenCreateInfo()
   {
     MEM_delete(interface_generated);
-    MEM_delete(vertex_interpolate_interface);
   }
 };
 
@@ -99,7 +96,6 @@ class GPUCodegen {
 
  private:
   void set_unique_ids();
-  void generate_vertex_interpolation();
 
   void node_serialize(Set<StringRefNull> &used_libraries,
                       std::stringstream &eval_ss,
