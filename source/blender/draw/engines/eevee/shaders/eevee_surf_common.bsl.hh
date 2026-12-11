@@ -23,6 +23,14 @@ struct VertOutCommon {
   [[flat]] uint resource_id_raw;
 };
 
+struct VertOutInstanceOutput {
+  [[flat]] int index;
+};
+
+struct VertOutMaterialFrameBuffer {
+  [[flat]] int read_count;
+};
+
 struct VertOutShadow {
   [[flat]] int shadow_view_id;
 };
@@ -119,6 +127,10 @@ void init_globals_pointcloud(const VertOutPointcloud &ptcloud_interp, ShadingDat
   ShadingData sd;
   /* Default values. */
   sd.frag_co = fragment_co;
+  sd.matbuf_point_id = -1;
+  sd.matbuf_owner = false;
+  sd.matbuf_evaluate = false;
+  sd.matbuf_read_count = 0;
   sd.front_facing = front_face;
   sd.P = interp.P;
   sd.Ni = interp.N;

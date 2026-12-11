@@ -2419,6 +2419,7 @@ struct CodegenContext : NodeErrorHandler {
 
       switch (attr.res_type) {
         case ResourceType::VERTEX_ID:
+        case ResourceType::PRIMITIVE_ID:
         case ResourceType::INSTANCE_ID:
         case ResourceType::POINT_SIZE:
         case ResourceType::CLIP_DISTANCES:

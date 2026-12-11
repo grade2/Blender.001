@@ -252,14 +252,23 @@ void DrawMulti::execute(RecordingState &state) const
       /* We have 2 indirect command reserved per draw group. */
       intptr_t offset = stride * group_index * 2;
 
+      auto set_instance_start = [&](uint start) {
+        if (instance_start_location != -1) {
+          const int value = int(start * multi_draw_buf->view_len_);
+          GPU_shader_uniform_int_ex(state.shader, instance_start_location, 1, 1, &value);
+        }
+      };
+
       /* Draw negatively scaled geometry first. */
       if (group.len - group.front_facing_len > 0) {
         state.front_facing_set(true);
+        set_instance_start(group.start);
         GPU_batch_draw_indirect(batch, indirect_buf, offset);
       }
 
       if (group.front_facing_len > 0) {
         state.front_facing_set(false);
+        set_instance_start(group.start + group.len - group.front_facing_len);
         GPU_batch_draw_indirect(batch, indirect_buf, offset + stride);
       }
     }
@@ -821,6 +830,7 @@ void DrawMultiBuf::generate_commands(Vector<Header, 0> & /*headers*/,
 {
   GPU_debug_group_begin("DrawMultiBuf.bind");
 
+  view_len_ = view_len;
   resource_id_count_ = 0u;
   for (DrawGroup &group : MutableSpan<DrawGroup>(group_buf_.data(), group_count_)) {
     /* Compute prefix sum of all instance of previous group. */

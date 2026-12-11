@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "eevee_utility_tx.bsl.hh"
 #include "gpu_shader_compat.hh"
 #include "gpu_shader_sampling.bsl.hh"
 
@@ -57,6 +58,40 @@ float alpha_threshold(float hash_scale, float hash_offset, float3 P)
   /* Avoids threshold == 0. */
   threshold = clamp(threshold, 1.0e-6f, 1.0f);
   return threshold;
+}
+
+/** Offset the complete mask per geometric plane, rather than randomizing each fragment. */
+float blue_noise_threshold(const UtilityTexture &util_tx,
+                           int2 pixel,
+                           float3 position,
+                           float3 normal,
+                           uint resource_id,
+                           int mode,
+                           uint phase)
+{
+  /* Canonicalize the plane orientation so view handedness does not change its key. */
+  float3 axis = abs(normal);
+  float sign_component = (axis.x >= max(axis.y, axis.z)) ? normal.x :
+                         (axis.y >= axis.z)            ? normal.y :
+                                                         normal.z;
+  normal = (sign_component < 0.0f) ? -normal : normal;
+  float3 normal_key = round(normal * 64.0f) + 0.0f;
+  float distance_key = round(dot(normal, position) * 4096.0f) + 0.0f;
+  uint seed = random::detail::pcg(resource_id ^ floatBitsToUint(distance_key));
+  seed = random::detail::pcg(seed ^ floatBitsToUint(normal_key.x));
+  seed = random::detail::pcg(seed ^ floatBitsToUint(normal_key.y));
+  seed = random::detail::pcg(seed ^ floatBitsToUint(normal_key.z));
+  pixel += int2(int(seed & 127u), int((seed >> 7u) & 127u));
+
+  if (mode == TRANSPARENCY_NOISE_BLUE_NOISE) {
+    return clamp(util_tx.fetch(float2(pixel), UTIL_BLUE_NOISE_LAYER).r, 1.0e-6f, 1.0f);
+  }
+
+  /* The four channels of each utility layer hold four consecutive temporal slices. */
+  uint phase_offset = seed >> 14u;
+  int slice = int((phase + phase_offset) % UTIL_TRANSPARENCY_STBN_DEPTH);
+  int layer = UTIL_TRANSPARENCY_STBN_LAYER + slice / 4;
+  return util_tx.fetch(float2(pixel), float(layer))[slice % 4];
 }
 
 }  // namespace eevee::hashed_transparency

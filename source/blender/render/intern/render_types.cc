@@ -8,7 +8,9 @@
 
 #include "render_types.h"
 
+#include <algorithm>
 #include <memory>
+#include <utility>
 
 #include "BKE_colortools.hh"
 
@@ -109,6 +111,24 @@ eevee::DLSSHistory *RE_eevee_dlss_history_get(RenderEngine *engine,
       render.scene->id.session_uid, layer_name, view_name);
 }
 
+eevee::MaterialFrameBufferHistory &RenderDisplay::eevee_material_frame_buffer_history_get(
+    const unsigned int scene_uid, const char *layer_name, const char *view_name)
+{
+  return eevee_material_frame_buffer_histories_[{scene_uid, layer_name, view_name}];
+}
+
+eevee::MaterialFrameBufferHistory *RE_eevee_material_frame_buffer_get(
+    RenderEngine *engine, const char *layer_name, const char *view_name)
+{
+  if (!engine || (engine->flag & RE_ENGINE_PREVIEW) || !engine->re) {
+    return nullptr;
+  }
+
+  Render &render = *engine->re;
+  return &render.display->eevee_material_frame_buffer_history_get(
+      render.scene->id.session_uid, layer_name, view_name);
+}
+
 void RenderDisplay::free_gpu_context()
 {
   if (blender_gpu_context) {
@@ -205,5 +225,73 @@ bool RenderDisplay::test_break()
 }
 
 /** \} */
+
+namespace eevee {
+
+void MaterialFrameBufferHistory::begin_frame(const int frame)
+{
+  if (frame_started_ && frame == frame_) {
+    return;
+  }
+
+  previous_.clear();
+  if (frame_started_ && committed_ && int64_t(frame) == int64_t(frame_) + 1) {
+    previous_.swap(current_);
+  }
+  current_.clear();
+  frame_ = frame;
+  frame_started_ = true;
+  committed_ = false;
+}
+
+const MaterialFrameBufferSnapshot *MaterialFrameBufferHistory::previous(
+    const MaterialFrameBufferKey &key) const
+{
+  const auto it = previous_.find(key);
+  return it == previous_.end() ? nullptr : &it->second;
+}
+
+void MaterialFrameBufferHistory::stage(const MaterialFrameBufferKey &key, Vector<float4> values)
+{
+  if (frame_started_ && !committed_) {
+    MaterialFrameBufferSnapshot snapshot;
+    if (key.buffer_type == 0) {
+      double sum = 0.0;
+      for (const float4 &value : values) {
+        if (value.w == 0.0f) {
+          continue;
+        }
+        if (snapshot.valid_count == 0) {
+          snapshot.statistics.x = snapshot.statistics.y = value.x;
+        }
+        snapshot.statistics.x = std::min(snapshot.statistics.x, value.x);
+        snapshot.statistics.y = std::max(snapshot.statistics.y, value.x);
+        sum += value.x;
+        snapshot.valid_count++;
+      }
+      if (snapshot.valid_count > 0) {
+        snapshot.statistics.z = float(sum / snapshot.valid_count);
+      }
+    }
+    snapshot.points = std::move(values);
+    current_.insert_or_assign(key, std::move(snapshot));
+  }
+}
+
+void MaterialFrameBufferHistory::commit()
+{
+  if (frame_started_) {
+    committed_ = true;
+  }
+}
+
+void MaterialFrameBufferHistory::discard()
+{
+  if (!committed_) {
+    current_.clear();
+  }
+}
+
+}  // namespace eevee
 
 }  // namespace blender

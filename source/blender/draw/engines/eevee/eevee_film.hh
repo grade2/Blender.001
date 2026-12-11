@@ -148,6 +148,12 @@ class Film {
   {
     dlss_final_history_ = history;
   }
+  void reset_transparency_noise_history()
+  {
+    data_.use_history = false;
+    dlss_reset_ = true;
+  }
+
   void dlss_finish();
   void rr_capture_guides(View &main_view);
 

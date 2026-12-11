@@ -216,6 +216,7 @@ bool SymbolFunction::is_compatible(ResourceType res_type) const
       return entry_point_type == EntryPointType::VERT;
     case ResourceType::FRONT_FACING:
     case ResourceType::FRAG_COORD:
+    case ResourceType::PRIMITIVE_ID:
     case ResourceType::BARY_COORD:
     case ResourceType::POINT_COORD:
     case ResourceType::SUBPASS_IN:

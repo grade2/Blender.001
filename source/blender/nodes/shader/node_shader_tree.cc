@@ -958,7 +958,7 @@ static void ntree_shader_pruned_unused(bNodeTree *ntree, bNode *output_node)
   }
 
   for (bNode &node : ntree->nodes) {
-    if (node.type_legacy == SH_NODE_OUTPUT_AOV) {
+    if (ELEM(node.type_legacy, SH_NODE_OUTPUT_AOV, SH_NODE_SET_FRAME_BUFFER)) {
       node.runtime->tmp_flag = 1;
       bke::node_chain_iterator_backwards(ntree, &node, ntree_branch_node_tag, nullptr, 0);
     }
@@ -1100,14 +1100,14 @@ void ntreeGPUMaterialNodes(bNodeTree *localtree, GPUMaterial *mat)
     iter_shader_to_rgba_depth_count(localtree, output, max_depth);
   }
   for (bNode &node : localtree->nodes) {
-    if (node.type_legacy == SH_NODE_OUTPUT_AOV) {
+    if (ELEM(node.type_legacy, SH_NODE_OUTPUT_AOV, SH_NODE_SET_FRAME_BUFFER)) {
       iter_shader_to_rgba_depth_count(localtree, &node, max_depth);
     }
   }
   for (int depth = max_depth; depth >= 0; depth--) {
     ntreeExecGPUNodes(exec, mat, output, &depth);
     for (bNode &node : localtree->nodes) {
-      if (node.type_legacy == SH_NODE_OUTPUT_AOV) {
+      if (ELEM(node.type_legacy, SH_NODE_OUTPUT_AOV, SH_NODE_SET_FRAME_BUFFER)) {
         ntreeExecGPUNodes(exec, mat, &node, &depth);
       }
     }

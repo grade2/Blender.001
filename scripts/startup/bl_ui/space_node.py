@@ -869,6 +869,8 @@ class NODE_PT_active_node_properties(Panel):
         layout = self.layout
         node = context.active_node
         layout.template_node_inputs(node)
+        if node.bl_idname == "ShaderNodeInstanceOutputOutput":
+            layout.prop(node, "use_back_faces_only")
 
 
 class NODE_PT_active_node_custom_properties(rna_prop_ui.PropertyPanel, Panel):

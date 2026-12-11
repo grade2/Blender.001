@@ -92,6 +92,7 @@ void surf_forward([[resource_table]] KernelGlobals &kg,
                   [[resource_table]] const Sampling &sampling,
                   [[resource_table]] const UtilityTexture &util_tx,
                   [[in]] const VertOutCommon &interp,
+                  [[in, condition(use_instance_output)]] const VertOutInstanceOutput &instance_interp,
                   [[in]] [[condition(is_curves)]] const VertOutCurves &curves_interp,
                   [[in]] [[condition(is_pointcloud)]] const VertOutPointcloud &ptcloud_interp,
                   [[frag_coord]] const float4 frag_co,
@@ -110,6 +111,9 @@ void surf_forward([[resource_table]] KernelGlobals &kg,
   }
 
   ShadingData sd = init_globals(pipe, uni, interp, view, front_face, frag_co);
+  if (pipe.use_instance_output) [[static_branch]] {
+    sd.instance_output_index = instance_interp.index;
+  }
   if (pipe.is_mesh) [[static_branch]] {
     init_globals_mesh(interp, sd, barycentric_co);
   }

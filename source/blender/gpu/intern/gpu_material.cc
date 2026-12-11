@@ -94,6 +94,8 @@ struct GPUMaterial {
   /* Low level node graph(s). Also contains resources needed by the material. */
   GPUNodeGraph graph = {};
 
+  Vector<GPUFrameBufferState> frame_buffers;
+
   bool has_surface_output = false;
   bool has_volume_output = false;
   bool has_displacement_output = false;
@@ -598,6 +600,38 @@ void GPU_material_add_output_link_aov(GPUMaterial *material, GPUNodeLink *link, 
   aov_link->outlink = link;
   aov_link->hash = hash;
   BLI_addtail(&material->graph.outlink_aovs, aov_link);
+}
+
+int GPU_material_frame_buffer_register(GPUMaterial *material,
+                                       StringRef name,
+                                       GPUFrameBufferStateType type,
+                                       bool is_write)
+{
+  for (GPUFrameBufferState &state : material->frame_buffers) {
+    if (StringRef(state.name) == name) {
+      state.writers += int(is_write);
+      state.valid &= state.type == type && state.writers <= 1;
+      if (!state.valid) {
+        fprintf(stderr, "Material frame buffer '%s': type mismatch or duplicate writer.\n", state.name.c_str());
+      }
+      return state.slot;
+    }
+  }
+  const int slot = material->frame_buffers.size();
+  material->frame_buffers.append({std::string(name), type, int(is_write), slot, !name.is_empty()});
+  return slot;
+}
+
+Span<const GPUFrameBufferState> GPU_material_frame_buffers(const GPUMaterial *material)
+{
+  return {material->frame_buffers.data(), material->frame_buffers.size()};
+}
+
+void GPU_material_frame_buffer_add_write(GPUMaterial *material, GPUNodeLink *link)
+{
+  GPUNodeGraphOutputLink *output = MEM_new_zeroed<GPUNodeGraphOutputLink>(__func__);
+  output->outlink = link;
+  BLI_addtail(&material->graph.outlink_frame_buffers, output);
 }
 
 void GPU_material_add_output_link_composite(GPUMaterial *material, GPUNodeLink *link)

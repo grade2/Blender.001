@@ -29,6 +29,7 @@ struct DLSSHistory {
   int2 render_extent = {};
   int2 output_extent = {};
   int quality = -1;
+  int transparency_noise = 0;
   int frame = std::numeric_limits<int>::min();
   const Object *camera = nullptr;
   bool failed = false;

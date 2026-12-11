@@ -16,12 +16,30 @@
 #include "eevee_instance.hh"
 #include "eevee_pipeline.hh"
 #include "eevee_shadow.hh"
+#include "eevee_transparency_stbn_data.hh"
 
 #include "GPU_debug.hh"
 
 #include "draw_common.hh"
 
 namespace blender::eevee {
+
+void UtilityTexture::fill_transparency_stbn(MutableSpan<Layer> layers)
+{
+  namespace mask = transparency_stbn_data;
+  static_assert(mask::width == lut_size && mask::height == lut_size);
+  static_assert(mask::depth == UTIL_TRANSPARENCY_STBN_DEPTH);
+  static_assert(sizeof(mask::ranks) == mask::width * mask::height * mask::depth);
+  for (int z = 0; z < mask::depth; z++) {
+    Layer &layer = layers[UTIL_TRANSPARENCY_STBN_LAYER + z / 4];
+    for (int y = 0; y < mask::height; y++) {
+      for (int x = 0; x < mask::width; x++) {
+        const uint8_t rank = mask::ranks[(z * mask::height + y) * mask::width + x];
+        layer.data[y][x][z % 4] = (float(rank) + 0.5f) / 256.0f;
+      }
+    }
+  }
+}
 
 /* -------------------------------------------------------------------- */
 /** \name World Pipeline
@@ -541,7 +559,8 @@ void ForwardPipeline::transparent_add(const Object *ob,
                                       GPUMaterial *gpumat,
                                       PassMain::Sub *&r_prepass_subpass,
                                       PassMain::Sub *&r_material_subpass,
-                                      bool is_instance_output)
+                                      bool is_instance_output,
+                                      bool back_faces_only)
 {
   DRWState prepass_state = DRW_STATE_WRITE_DEPTH | DRW_STATE_CLIP_CONTROL_UNIT_RANGE |
                            inst_.film.depth.test_state;
@@ -549,7 +568,10 @@ void ForwardPipeline::transparent_add(const Object *ob,
   DRWState material_state = DRW_STATE_WRITE_COLOR | DRW_STATE_BLEND_TRANSPARENCY |
                             DRW_STATE_CLIP_CONTROL_UNIT_RANGE | inst_.film.depth.test_state;
 
-  if (!is_instance_output && (blender_mat->blend_flag & MA_BL_CULL_BACKFACE)) {
+  if (is_instance_output && back_faces_only) {
+    material_state |= DRW_STATE_CULL_FRONT;
+  }
+  else if (!is_instance_output && (blender_mat->blend_flag & MA_BL_CULL_BACKFACE)) {
     prepass_state |= DRW_STATE_CULL_BACK;
     material_state |= DRW_STATE_CULL_BACK;
   }

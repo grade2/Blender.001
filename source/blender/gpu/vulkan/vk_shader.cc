@@ -1256,6 +1256,9 @@ std::string VKShader::workaround_geometry_shader_source_create(
     if (do_viewport_output) {
       ss << "  gl_ViewportIndex = gpu_ViewportIndex[" << i << "];\n";
     }
+    if (flag_is_set(info.builtins_combined(), BuiltinBits::PRIMITIVE_ID)) {
+      ss << "  gl_PrimitiveID = gl_PrimitiveIDIn;\n";
+    }
     ss << "  gpu_EmitVertex();\n";
   }
   ss << "}\n";

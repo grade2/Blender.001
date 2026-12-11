@@ -24,6 +24,7 @@
 
 #include "RE_compositor.hh"
 #include "RE_eevee_dlss.hh"
+#include "RE_eevee_material_frame_buffer.hh"
 #include "RE_pipeline.h"
 
 #include "tile_highlight.h"
@@ -196,6 +197,9 @@ struct RenderDisplay {
                                              const char *layer_name,
                                              const char *view_name);
 
+  eevee::MaterialFrameBufferHistory &eevee_material_frame_buffer_history_get(
+      unsigned int scene_uid, const char *layer_name, const char *view_name);
+
   void free_gpu_context();
 
   void ensure_system_gpu_context();
@@ -235,8 +239,10 @@ struct RenderDisplay {
 
  private:
   /* Shared by the render job's recursive scene renders, not by separate jobs. */
-  using DLSSHistoryKey = std::tuple<unsigned int, std::string, std::string>;
-  std::map<DLSSHistoryKey, eevee::DLSSHistory> eevee_dlss_histories_;
+  using SceneLayerViewKey = std::tuple<unsigned int, std::string, std::string>;
+  std::map<SceneLayerViewKey, eevee::DLSSHistory> eevee_dlss_histories_;
+  std::map<SceneLayerViewKey, eevee::MaterialFrameBufferHistory>
+      eevee_material_frame_buffer_histories_;
 };
 
 /* **************** defines ********************* */

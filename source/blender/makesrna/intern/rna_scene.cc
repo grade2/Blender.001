@@ -8699,6 +8699,19 @@ static void rna_def_scene_eevee(BlenderRNA *brna)
   RNA_def_property_update(prop, NC_SCENE | ND_RENDER_OPTIONS, nullptr);
   RNA_def_property_flag(prop, PROP_ANIMATABLE);
 
+  static const EnumPropertyItem transparency_noise_items[] = {
+      {SCE_EEVEE_TRANSPARENCY_HASH, "HASH", 0, "Original Hash", "Use the original surface-position hash"},
+      {SCE_EEVEE_TRANSPARENCY_BLUE_NOISE, "BLUE_NOISE", 0, "Spatial Blue Noise (Experimental)", "Use a fixed spatial blue noise mask"},
+      {SCE_EEVEE_TRANSPARENCY_STBN, "STBN", 0, "Spatiotemporal Blue Noise (Experimental)", "Advance a spatiotemporal blue noise mask with rendering samples"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "transparency_dither_noise", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, transparency_noise_items);
+  RNA_def_property_ui_text(prop, "Transparency Dither Noise", "Noise used for Dithered material coverage in the camera view");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
+  RNA_def_property_update(prop, NC_SCENE | ND_RENDER_OPTIONS, "rna_Scene_render_update");
+
   prop = RNA_def_property(srna, "use_taa_reprojection", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "flag", SCE_EEVEE_TAA_REPROJECTION);
   RNA_def_property_ui_text(prop,

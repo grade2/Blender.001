@@ -428,7 +428,9 @@ class ShaderNodesInliner {
             continue;
           }
           for (const bNodeSocket *socket : node->input_sockets()) {
-            output_sockets.append({tree.context, socket});
+            if (!this->socket_is_ignored(*socket)) {
+              output_sockets.append({tree.context, socket});
+            }
           }
         }
       }
@@ -442,6 +444,9 @@ class ShaderNodesInliner {
         add_output_type("ShaderNodeOutputMaterial"_ustr);
         add_output_type("ShaderNodeOutputLight"_ustr);
         add_output_type("ShaderNodeOutputAOV"_ustr);
+        if (params_.target_engine_ == SHD_OUTPUT_EEVEE) {
+          add_output_type("ShaderNodeSetFrameBuffer"_ustr);
+        }
         break;
       case ID_WO:
         add_output_type("ShaderNodeOutputWorld"_ustr);

@@ -93,7 +93,9 @@ void surf_deferred([[resource_table]] KernelGlobals &kg,
                    [[in]] const VertOutCommon &interp,
                    [[in]] [[condition(is_curves)]] const VertOutCurves &curves_interp,
                    [[in]] [[condition(is_pointcloud)]] const VertOutPointcloud &ptcloud_interp,
+                   [[resource_table, condition(use_material_frame_buffer)]] MaterialFrameBufferResources &matbuf,
                    [[frag_coord]] const float4 frag_co,
+                   [[in, condition(use_material_frame_buffer)]] const VertOutMaterialFrameBuffer &matbuf_interp,
                    [[bary_coord]] [[condition(use_barycentric)]] const float3 bary_co,
                    [[out]] DeferredFragOut &frag_out,
                    [[front_facing]] const bool front_face)
@@ -117,6 +119,10 @@ void surf_deferred([[resource_table]] KernelGlobals &kg,
   }
   else if (pipe.is_pointcloud) [[static_branch]] {
     init_globals_pointcloud(ptcloud_interp, sd);
+  }
+
+  if (pipe.use_material_frame_buffer) [[static_branch]] {
+    material_buffer_load_reads(sd);
   }
 
   float noise = util_tx.fetch(frag_co.xy, UTIL_BLUE_NOISE_LAYER).r;

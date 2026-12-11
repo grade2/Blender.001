@@ -56,6 +56,8 @@ static const char *resource_final_identifier(ResourceType res_type)
       return "gpu_ViewportIndex";
     case ResourceType::VERTEX_ID:
       return "gl_VertexID";
+    case ResourceType::PRIMITIVE_ID:
+      return "gl_PrimitiveID";
     case ResourceType::POSITION:
       return "gl_Position";
     case ResourceType::FRAG_DEPTH:

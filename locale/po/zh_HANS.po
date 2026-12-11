@@ -26330,6 +26330,14 @@ msgid "Backface Culling"
 msgstr "背面剔除"
 
 
+msgid "Back Faces Only"
+msgstr "仅绘制背面"
+
+
+msgid "Draw only the back faces of instances"
+msgstr "仅绘制实例的背面"
+
+
 msgid "Use back face culling to hide the back side of faces"
 msgstr "使用背面剔除, 将背侧的面隐藏"
 
@@ -168401,4 +168409,32 @@ msgstr "均匀缩放每条曲线到特定长度"
 
 msgid "Distance from the ground plane"
 msgstr "距地平面距离"
+
+
+msgid "Read Frame Buffer"
+msgstr "读取帧缓冲区"
+
+
+msgid "Set Frame Buffer"
+msgstr "设置帧缓冲区"
+
+
+msgid "Initial Value"
+msgstr "初始值"
+
+
+msgid "Buffer Name"
+msgstr "缓冲区名称"
+
+
+msgid "Name shared by the Set and Read nodes"
+msgstr "设置和读取节点共用的名称"
+
+
+msgid "Read a scalar value from the previous frame, or use the initial value"
+msgstr "读取上一帧的标量值，如果没有则使用初始值"
+
+
+msgid "Store a scalar value in the frame buffer for the next frame"
+msgstr "将标量值存入帧缓冲区，供下一帧使用"
 

@@ -71,6 +71,8 @@ enum GPUNodeTag {
   GPU_NODE_TAG_AOV = (1 << 4),
   GPU_NODE_TAG_FUNCTION = (1 << 5),
   GPU_NODE_TAG_COMPOSITOR = (1 << 6),
+  GPU_NODE_TAG_FRAME_BUFFER = (1 << 7),
+  GPU_NODE_TAG_FRAME_BUFFER_READ = (1 << 8),
 };
 
 ENUM_OPERATORS(GPUNodeTag)
@@ -199,6 +201,7 @@ struct GPUNodeGraph {
   GPUNodeLink *outlink_thickness;
   /* List of GPUNodeGraphOutputLink */
   ListBaseT<GPUNodeGraphOutputLink> outlink_aovs;
+  ListBaseT<GPUNodeGraphOutputLink> outlink_frame_buffers;
   /* List of GPUNodeGraphFunctionLink */
   ListBaseT<GPUNodeGraphFunctionLink> material_functions;
   /* List of GPUNodeGraphOutputLink */

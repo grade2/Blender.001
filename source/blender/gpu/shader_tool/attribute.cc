@@ -64,7 +64,7 @@ void SourceProcessor::lint_attributes(Parser &parser)
           attr_str == "no_perspective" || attr_str == "num_work_groups" || attr_str == "out" ||
           attr_str == "subpass_in" || attr_str == "point_coord" || attr_str == "point_size" ||
           attr_str == "position" || attr_str == "push_constant" || attr_str == "resource_table" ||
-          attr_str == "smooth" || attr_str == "vertex_id" || attr_str == "legacy_info" ||
+          attr_str == "smooth" || attr_str == "primitive_id" || attr_str == "vertex_id" || attr_str == "legacy_info" ||
           attr_str == "legacy_iface" || attr_str == "vertex" || attr_str == "viewport_index" ||
           attr_str == "work_group_id" || attr_str == "maybe_unused" || attr_str == "fallthrough" ||
           attr_str == "nodiscard" || attr_str == "node" || attr_str == "clip_control" ||
@@ -226,6 +226,7 @@ void SourceProcessor::lint_attributes_ast(Parser &parser)
       {"texture_atomic", ArgCount(0, 0)},
       {"unroll", ArgCount(0, 0)},
       {"vertex", ArgCount(0, 0)},
+      {"primitive_id", ArgCount(0, 0)},
       {"vertex_id", ArgCount(0, 0)},
       {"viewport_index", ArgCount(0, 0)},
       {"work_group_id", ArgCount(0, 0)},

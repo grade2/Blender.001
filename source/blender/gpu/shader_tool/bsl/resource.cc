@@ -84,6 +84,7 @@ Result<ParsedAttribute> resource_type_from_attributes(AttrList list)
         {"point_size",                              {ResourceTableType::ENTRY_POINT,    ResourceType::POINT_SIZE,              0}},
         {"position",                                {ResourceTableType::ENTRY_POINT,    ResourceType::POSITION,                0}},
         {"subpass_in",                              {ResourceTableType::ENTRY_POINT,    ResourceType::SUBPASS_IN,              0}},
+        {"primitive_id",                            {ResourceTableType::ENTRY_POINT,    ResourceType::PRIMITIVE_ID,            0}},
         {"vertex_id",                               {ResourceTableType::ENTRY_POINT,    ResourceType::VERTEX_ID,               0}},
         {"viewport_index",                          {ResourceTableType::ENTRY_POINT,    ResourceType::VIEWPORT_INDEX,          0}},
         {"work_group_id",                           {ResourceTableType::ENTRY_POINT,    ResourceType::WORK_GROUP_ID,           0}},

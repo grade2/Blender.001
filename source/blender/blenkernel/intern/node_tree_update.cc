@@ -1009,7 +1009,8 @@ class NodeTreeMainUpdater {
       for (const UString idname : {"ShaderNodeOutputMaterial"_ustr,
                                    "ShaderNodeOutputLight"_ustr,
                                    "ShaderNodeOutputWorld"_ustr,
-                                   "ShaderNodeOutputAOV"_ustr})
+                                   "ShaderNodeOutputAOV"_ustr,
+                                   "ShaderNodeSetFrameBuffer"_ustr})
       {
         const Span<const bNode *> nodes = ntree.nodes_by_type(idname);
         if (!nodes.is_empty()) {
@@ -1520,7 +1521,8 @@ class NodeTreeMainUpdater {
                SH_NODE_OUTPUT_MATERIAL,
                SH_NODE_OUTPUT_WORLD,
                SH_NODE_OUTPUT_LIGHT,
-               SH_NODE_OUTPUT_AOV))
+               SH_NODE_OUTPUT_AOV,
+               SH_NODE_SET_FRAME_BUFFER))
       {
         for (const bNodeSocket *socket : node->input_sockets()) {
           input_ancestors[socket->index_in_all_inputs()] =

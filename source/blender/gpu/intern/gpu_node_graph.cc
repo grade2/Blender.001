@@ -1187,6 +1187,7 @@ void gpu_node_graph_free_nodes(GPUNodeGraph *graph)
 void gpu_node_graph_free(GPUNodeGraph *graph)
 {
   graph->outlink_aovs.free_no_destruct();
+  graph->outlink_frame_buffers.free_no_destruct();
   graph->material_functions.free_no_destruct();
   graph->outlink_compositor.free_no_destruct();
   gpu_node_graph_free_nodes(graph);
@@ -1254,11 +1255,28 @@ void gpu_node_graph_prune_unused(GPUNodeGraph *graph)
   for (GPUNodeGraphOutputLink &aovlink : graph->outlink_aovs) {
     gpu_nodes_tag(graph, aovlink.outlink, GPU_NODE_TAG_AOV);
   }
+  for (GPUNodeGraphOutputLink &output : graph->outlink_frame_buffers) {
+    gpu_nodes_tag(graph, output.outlink, GPU_NODE_TAG_FRAME_BUFFER);
+  }
   for (GPUNodeGraphFunctionLink &funclink : graph->material_functions) {
     gpu_nodes_tag(graph, funclink.outlink, GPU_NODE_TAG_FUNCTION);
   }
   for (GPUNodeGraphOutputLink &compositor_link : graph->outlink_compositor) {
     gpu_nodes_tag(graph, compositor_link.outlink, GPU_NODE_TAG_COMPOSITOR);
+  }
+
+  int read_id = 0;
+  for (GPUNode &node : graph->nodes) {
+    if (node.tag != GPU_NODE_TAG_NONE &&
+        ELEM(StringRef(node.name), "node_material_buffer_read", "node_material_buffer_read_vector"))
+    {
+      GPUInput *input = node.inputs.first();
+      for (int i = 0; i < 4; i++) {
+        input = input->next;
+      }
+      input->constant_data = read_id++;
+      gpu_nodes_tag(graph, node.outputs.first()->link, GPU_NODE_TAG_FRAME_BUFFER_READ);
+    }
   }
 
   for (GPUNode *node = graph->nodes.first(), *next = nullptr; node; node = next) {

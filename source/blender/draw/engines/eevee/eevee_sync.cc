@@ -8,13 +8,24 @@
  * Converts the different renderable object types to draw-calls.
  */
 
+#include <algorithm>
+#include <climits>
+#include <cstdint>
+#include <optional>
+
+#include "BKE_attribute.hh"
 #include "BKE_material.hh"
+#include "BKE_mesh.hh"
 #include "BKE_node.hh"
 #include "BKE_node_legacy_types.hh"
 #include "BKE_node_runtime.hh"
 #include "BKE_node_tree_zones.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
+#include "BKE_subdiv_modifier.hh"
+
+#include "DEG_depsgraph_query.hh"
+
 #include "DNA_curves_types.h"
 #include "DNA_modifier_types.h"
 #include "DNA_particle_types.h"
@@ -218,6 +229,7 @@ struct InstanceOutputDraw {
   GPUMaterial *gpu_material;
   int material_slot;
   int count;
+  bool back_faces_only;
 };
 
 static void collect_instance_outputs(Instance &inst,
@@ -261,10 +273,76 @@ static void collect_instance_outputs(Instance &inst,
     GPUMaterial *gpu_material = inst.shaders.instance_output_shader_get(material,
                                                                         output->identifier);
     if (gpu_material != nullptr && GPU_material_status(gpu_material) == GPU_MAT_SUCCESS) {
-      r_draws.append({gpu_material, material_slot, count});
+      const bool back_faces_only = (output->custom1 & SHD_INSTANCE_OUTPUT_BACK_FACES_ONLY) != 0;
+      r_draws.append({gpu_material, material_slot, count, back_faces_only});
     }
   }
 }
+
+namespace {
+
+/** Track point correspondence and choose one stable face-corner per point and material slot. */
+struct MaterialFrameBufferTopology {
+  uint64_t fingerprint = 14695981039346656037ull;
+  Vector<Vector<int>> slot_point_corners;
+  Vector<int2> adjacency;
+  Vector<int> neighbors;
+
+  MaterialFrameBufferTopology(const Mesh &mesh, const int material_slots)
+      : slot_point_corners(material_slots, Vector<int>(mesh.verts_num, -1))
+  {
+    const auto hash = [&](const int value) {
+      fingerprint = (fingerprint ^ uint32_t(value)) * 1099511628211ull;
+    };
+
+    const OffsetIndices faces = mesh.faces();
+    const Span<int> corner_verts = mesh.corner_verts();
+    const VArray<int> material_indices = *mesh.attributes().lookup_or_default<int>(
+        "material_index", bke::AttrDomain::Face, 0);
+    hash(mesh.verts_num);
+    hash(mesh.faces_num);
+    hash(mesh.corners_num);
+    hash(mesh.edges_num);
+    Vector<Vector<int>> point_neighbors(mesh.verts_num);
+    for (const int2 edge : mesh.edges()) {
+      hash(edge.x);
+      hash(edge.y);
+      if (edge.x != edge.y) {
+        point_neighbors[edge.x].append(edge.y);
+        point_neighbors[edge.y].append(edge.x);
+      }
+    }
+    for (Vector<int> &connected : point_neighbors) {
+      std::sort(connected.begin(), connected.end());
+      const auto last = std::unique(connected.begin(), connected.end());
+      connected.resize(int(last - connected.begin()));
+      if (neighbors.size() + connected.size() > INT_MAX) {
+        /* An empty adjacency table makes draw reject the state before packing offsets. */
+        adjacency.clear();
+        neighbors.clear();
+        break;
+      }
+      adjacency.append(int2(int(neighbors.size()), int(connected.size())));
+      neighbors.extend(connected);
+    }
+    for (const int point : corner_verts) {
+      hash(point);
+    }
+    for (const int face : faces.index_range()) {
+      const int slot = std::clamp(material_indices[face], 0, material_slots - 1);
+      hash(faces[face].size());
+      hash(slot);
+      for (const int corner : faces[face]) {
+        int &representative = slot_point_corners[slot][corner_verts[corner]];
+        if (representative == -1) {
+          representative = corner;
+        }
+      }
+    }
+  }
+};
+
+}  // namespace
 
 void SyncModule::sync_mesh(const ObjectRef &ob_ref)
 {
@@ -293,6 +371,17 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
 
   Vector<Material *, 8> synced_materials;
   Vector<InstanceOutputDraw, 2> instance_outputs;
+  const Mesh *matbuf_mesh = nullptr;
+  std::optional<MaterialFrameBufferTopology> matbuf_topology;
+  if (inst_.material_frame_buffer.has_history() && !inst_.camera.is_panoramic() &&
+      ob_handle.object->type == OB_MESH && ob_handle.object->mode == OB_MODE_OBJECT &&
+      !ob_ref.is_dupli() && !ob_ref.is_range())
+  {
+    const Mesh &mesh = DRW_object_get_data_for_drawing<Mesh>(*ob_handle.object);
+    if (!BKE_subsurf_modifier_has_gpu_subdiv(&mesh)) {
+      matbuf_mesh = &mesh;
+    }
+  }
 
   for (const int i : material_array.gpu_materials.index_range()) {
     if (mat_geom[i] == nullptr) {
@@ -329,7 +418,48 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
     }
 
     sync_common_passes(material, [&](const MaterialPass &pass) {
-      geometry_call(pass.sub_pass, geom, ob_handle.res_handle);
+      if (pass.sub_pass == nullptr || pass.gpumat == nullptr) {
+        geometry_call(pass.sub_pass, geom, ob_handle.res_handle);
+        return;
+      }
+      if (&pass != &material.shading) {
+        inst_.material_frame_buffer.draw(*pass.sub_pass, pass.gpumat, *geom, ob_handle.res_handle);
+        return;
+      }
+
+      MaterialFrameBufferKey key;
+      Span<int> corner_verts;
+      Span<int> point_corners;
+      if (matbuf_mesh && GPU_material_flag_get(pass.gpumat, GPU_MATFLAG_FRAME_BUFFER)) {
+        if (!matbuf_topology) {
+          matbuf_topology.emplace(*matbuf_mesh, int(material_array.gpu_materials.size()));
+        }
+        const Object *orig_ob = DEG_get_original(ob_handle.object);
+        if (orig_ob) {
+          key.object_uid = orig_ob->id.session_uid;
+          if (orig_ob->data) {
+            key.mesh_uid = static_cast<const ID *>(orig_ob->data)->session_uid;
+          }
+        }
+        if (const blender::Material *mat = GPU_material_get_material(pass.gpumat)) {
+          key.material_uid = mat->id.session_uid;
+        }
+        key.material_slot = i;
+        key.topology_fingerprint = matbuf_topology->fingerprint;
+        corner_verts = matbuf_mesh->corner_verts();
+        point_corners = matbuf_topology->slot_point_corners[i];
+      }
+      inst_.material_frame_buffer.draw(*pass.sub_pass,
+                                       pass.gpumat,
+                                       *geom,
+                                       ob_handle.res_handle,
+                                       key,
+                                       matbuf_mesh ? matbuf_mesh->verts_num : 0,
+                                       corner_verts,
+                                        point_corners,
+                                        matbuf_mesh ? matbuf_mesh->corners_num : 0,
+                                        matbuf_topology ? matbuf_topology->adjacency.as_span() : Span<int2>(),
+                                        matbuf_topology ? matbuf_topology->neighbors.as_span() : Span<int>());
     });
 
     sync_alpha_blended_passes(ob_handle, material, [&](const MaterialPass &pass, int instance) {
@@ -371,14 +501,16 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
                                               draw.gpu_material,
                                               prepass,
                                               pass,
-                                              /*is_instance_output=*/true);
-      if (pass == nullptr) {
-        continue;
-      }
-      const ResourceHandle handle = instance_handles.sub_handle(instance);
-      for (const int index : IndexRange(draw.count)) {
-        pass->push_constant("instance_output_index", index);
-        geometry_call(pass, geometry, handle);
+                                              /*is_instance_output=*/true,
+                                              draw.back_faces_only);
+      if (pass != nullptr) {
+        pass->draw(geometry,
+                   draw.count,
+                   -1,
+                   -1,
+                   ResourceHandleRange(instance_handles.sub_handle(instance)),
+                   0,
+                   "instance_output_first");
       }
     }
   }
@@ -434,7 +566,12 @@ bool SyncModule::sync_sculpt(const ObjectRef &ob_ref)
     }
 
     sync_common_passes(material, [&](const MaterialPass &pass) {
-      geometry_call(pass.sub_pass, geom, ob_handle.res_handle);
+      if (pass.sub_pass && pass.gpumat) {
+        inst_.material_frame_buffer.draw(*pass.sub_pass, pass.gpumat, *geom, ob_handle.res_handle);
+      }
+      else {
+        geometry_call(pass.sub_pass, geom, ob_handle.res_handle);
+      }
     });
 
     sync_alpha_blended_passes(ob_handle, material, [&](const MaterialPass &pass, int instance) {

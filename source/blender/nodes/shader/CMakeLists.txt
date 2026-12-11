@@ -48,6 +48,7 @@ set(SRC
   nodes/node_shader_displacement.cc
   nodes/node_shader_eevee_specular.cc
   nodes/node_shader_emission.cc
+  nodes/node_shader_frame_buffer.cc
   nodes/node_shader_fresnel.cc
   nodes/node_shader_gamma.cc
   nodes/node_shader_geometry.cc

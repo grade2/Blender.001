@@ -2072,6 +2072,54 @@ static void def_sh_output_aov(BlenderRNA * /*brna*/, StructRNA *srna)
   RNA_def_struct_sdna_from(srna, "bNode", nullptr);
 }
 
+static void def_sh_frame_buffer_name(BlenderRNA * /*brna*/, StructRNA *srna)
+{
+  RNA_def_struct_sdna_from(srna, "NodeShaderFrameBuffer", "storage");
+
+  PropertyRNA *prop = RNA_def_property(srna, "buffer_name", PROP_STRING, PROP_NONE);
+  RNA_def_property_string_sdna(prop, nullptr, "buffer_name");
+  RNA_def_property_ui_text(prop, "Buffer Name", "Name of the shared frame buffer state");
+  RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_update");
+
+  RNA_def_struct_sdna_from(srna, "bNode", nullptr);
+}
+
+static void def_sh_frame_buffer(BlenderRNA *brna, StructRNA *srna)
+{
+  static const EnumPropertyItem data_type_items[] = {
+      {SHD_FRAME_BUFFER_FLOAT, "FLOAT", 0, "Float", "Store a scalar value"},
+      {SHD_FRAME_BUFFER_VECTOR, "VECTOR", 0, "Vector", "Store a three-component vector"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  def_sh_frame_buffer_name(brna, srna);
+  RNA_def_struct_sdna_from(srna, "NodeShaderFrameBuffer", "storage");
+
+  PropertyRNA *prop = RNA_def_property(srna, "data_type", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, data_type_items);
+  RNA_def_property_ui_text(prop, "Data Type", "Type of the named frame buffer state");
+  RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_socket_update");
+
+  RNA_def_struct_sdna_from(srna, "bNode", nullptr);
+}
+
+static void def_sh_read_frame_buffer(BlenderRNA *brna, StructRNA *srna)
+{
+  static const EnumPropertyItem address_mode_items[] = {
+      {SHD_FRAME_BUFFER_CURRENT, "CURRENT", 0, "Current Vertex", "Read the current vertex"},
+      {SHD_FRAME_BUFFER_INDEX, "INDEX", 0, "Vertex Index", "Read an evaluated mesh point index"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  def_sh_frame_buffer(brna, srna);
+  RNA_def_struct_sdna_from(srna, "NodeShaderFrameBuffer", "storage");
+
+  PropertyRNA *prop = RNA_def_property(srna, "address_mode", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, address_mode_items);
+  RNA_def_property_ui_text(prop, "Address Mode", "How to select the vertex to read");
+  RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_socket_update");
+
+  RNA_def_struct_sdna_from(srna, "bNode", nullptr);
+}
+
 static void def_sh_combsep_color(BlenderRNA * /*brna*/, StructRNA *srna)
 {
   PropertyRNA *prop;
@@ -2162,6 +2210,15 @@ static void def_sh_script(BlenderRNA * /*brna*/, StructRNA *srna)
 #  endif
 }
 
+static void def_sh_instance_output(BlenderRNA * /*brna*/, StructRNA *srna)
+{
+  PropertyRNA *prop = RNA_def_property(srna, "use_back_faces_only", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "custom1", SHD_INSTANCE_OUTPUT_BACK_FACES_ONLY);
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Back Faces Only", "Draw only the back faces of instances");
+  RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_update");
+}
+
 void RNA_def_nodes_shader(BlenderRNA *brna)
 {
   const auto define = [&](const char *base_name,
@@ -2213,7 +2270,7 @@ void RNA_def_nodes_shader(BlenderRNA *brna)
   define("ShaderNode", "ShaderNodeIBLDiffuse");
   define("ShaderNode", "ShaderNodeIBLReflection");
   define("ShaderNode", "ShaderNodeInstanceOutputInput", def_common_zone_input);
-  define("ShaderNode", "ShaderNodeInstanceOutputOutput");
+  define("ShaderNode", "ShaderNodeInstanceOutputOutput", def_sh_instance_output);
   define("ShaderNode", "ShaderNodeInvert");
   define("ShaderNode", "ShaderNodeLayerWeight");
   define("ShaderNode", "ShaderNodeLightAccumulation");
@@ -2242,12 +2299,14 @@ void RNA_def_nodes_shader(BlenderRNA *brna)
   define("ShaderNode", "ShaderNodePointInfo");
   define("ShaderNode", "ShaderNodeRadialTiling", def_sh_radial_tiling);
   define("ShaderNode", "ShaderNodeRaycast", def_sh_raycast);
+  define("ShaderNode", "ShaderNodeReadFrameBuffer", def_sh_read_frame_buffer);
   define("ShaderNode", "ShaderNodeRGB");
   define("ShaderNode", "ShaderNodeRGBCurve", def_rgb_curve);
   define("ShaderNode", "ShaderNodeRGBToBW");
   define("ShaderNode", "ShaderNodeScript", def_sh_script);
   define("ShaderNode", "ShaderNodeSeparateColor", def_sh_combsep_color);
   define("ShaderNode", "ShaderNodeSeparateXYZ");
+  define("ShaderNode", "ShaderNodeSetFrameBuffer", def_sh_frame_buffer);
   define("ShaderNode", "ShaderNodeShaderToRGB");
   define("ShaderNode", "ShaderNodeShadowRaycast");
   define("ShaderNode", "ShaderNodeSqueeze");
@@ -2277,6 +2336,10 @@ void RNA_def_nodes_shader(BlenderRNA *brna)
   define("ShaderNode", "ShaderNodeVectorRotate", def_sh_vector_rotate);
   define("ShaderNode", "ShaderNodeVectorTransform", def_sh_vect_transform);
   define("ShaderNode", "ShaderNodeVertexColor", def_sh_vertex_color);
+  define("ShaderNode", "ShaderNodeVertexFieldStatistics", def_sh_frame_buffer_name);
+  define("ShaderNode", "ShaderNodeVertexFieldNeighborhood", def_sh_frame_buffer_name);
+  define("ShaderNode", "ShaderNodeVertexInfo");
+  define("ShaderNode", "ShaderNodeVertexNeighbor");
   define("ShaderNode", "ShaderNodeVolumeAbsorption");
   define("ShaderNode", "ShaderNodeVolumeInfo");
   define("ShaderNode", "ShaderNodeVolumePrincipled");

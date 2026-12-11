@@ -2968,6 +2968,24 @@ struct NodeShaderOutputAOV {
   char name[/*MAX_NAME*/ 64] = "";
 };
 
+enum NodeShaderFrameBufferDataType {
+  SHD_FRAME_BUFFER_FLOAT = 0,
+  SHD_FRAME_BUFFER_VECTOR = 1,
+};
+
+enum NodeShaderFrameBufferAddressMode {
+  SHD_FRAME_BUFFER_CURRENT = 0,
+  SHD_FRAME_BUFFER_INDEX = 1,
+};
+
+struct NodeShaderFrameBuffer {
+  DNA_DEFINE_CXX_METHODS(NodeShaderFrameBuffer)
+
+  char buffer_name[64] = "Buffer";
+  int data_type = SHD_FRAME_BUFFER_FLOAT;
+  int address_mode = SHD_FRAME_BUFFER_CURRENT;
+};
+
 struct NodeSunBeams {
   DNA_DEFINE_CXX_METHODS(NodeSunBeams)
 
@@ -3584,6 +3602,11 @@ struct NodeGeometryRepeatOutput {
   Span<NodeRepeatItem> items_span() const;
   MutableSpan<NodeRepeatItem> items_span();
 #endif
+};
+
+/** Instance Output node flags stored in bNode::custom1. */
+enum {
+  SHD_INSTANCE_OUTPUT_BACK_FACES_ONLY = 1 << 0,
 };
 
 struct NodeShaderInstanceOutputInput {

@@ -43,6 +43,7 @@
 #include "eevee_lightprobe_volume.hh"
 #include "eevee_lookdev.hh"
 #include "eevee_material.hh"
+#include "eevee_material_frame_buffer.hh"
 #include "eevee_motion_blur.hh"
 #include "eevee_pipeline.hh"
 #include "eevee_raytrace.hh"
@@ -102,6 +103,8 @@ class Instance : public DrawEngine {
   static void *debug_scope_irradiance_sample;
 
   uint64_t depsgraph_last_update_ = 0;
+  uint transparency_noise_viewport_phase_ = 0;
+  uint transparency_noise_frame_ = 0;
   bool overlays_enabled_ = false;
   bool skip_render_ = false;
 
@@ -113,6 +116,8 @@ class Instance : public DrawEngine {
   SyncModule sync;
   UniformDataModule uniform_data;
   MaterialModule materials;
+  MaterialFrameBufferHistory viewport_material_frame_history;
+  MaterialFrameBuffer material_frame_buffer;
   SubsurfaceModule subsurface;
   PipelineModule pipelines;
   ShadowModule shadows;

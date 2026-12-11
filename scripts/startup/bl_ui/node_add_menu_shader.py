@@ -61,6 +61,10 @@ def object_eevee_shader_nodes_poll(context):
             eevee_shader_nodes_poll(context))
 
 
+def object_material_eevee_shader_nodes_poll(context):
+    return object_material_shader_nodes_poll(context) and eevee_shader_nodes_poll(context)
+
+
 class NODE_MT_shader_node_input_base(node_add_menu.NodeMenu):
     bl_label = "Input"
 
@@ -529,6 +533,8 @@ class NODE_MT_shader_node_utilities_base(node_add_menu.NodeMenu):
         self.draw_menu(layout, "Utilities/Math")
         self.draw_menu(layout, "Utilities/Text")
         self.draw_menu(layout, "Utilities/Vector")
+        if object_material_eevee_shader_nodes_poll(context):
+            self.draw_menu(layout, "Utilities/Vertex Field")
         layout.separator()
         self.draw_menu(layout, path="Utilities/Bundle")
         self.draw_menu(layout, path="Utilities/Closure")
@@ -546,6 +552,29 @@ class NODE_MT_shader_node_utilities_base(node_add_menu.NodeMenu):
             self.node_operator(layout, "ShaderNodeScript")
 
         self.draw_assets_for_catalog(layout, self.bl_label)
+
+
+class NODE_MT_category_utilities_vertex_field_base(node_add_menu.NodeMenu):
+    bl_label = "Vertex Field"
+    menu_path = "Utilities/Vertex Field"
+
+    @classmethod
+    def poll(cls, context):
+        return super().poll(context) and object_material_eevee_shader_nodes_poll(context)
+
+    def draw(self, _context):
+        layout = self.layout
+
+        self.node_operator(layout, "ShaderNodeReadFrameBuffer")
+        self.node_operator(layout, "ShaderNodeSetFrameBuffer")
+        layout.separator()
+        self.node_operator(layout, "ShaderNodeVertexInfo")
+        self.node_operator(layout, "ShaderNodeVertexNeighbor")
+        layout.separator()
+        self.node_operator(layout, "ShaderNodeVertexFieldStatistics")
+        self.node_operator(layout, "ShaderNodeVertexFieldNeighborhood")
+
+        self.draw_assets_for_catalog(layout, self.menu_path)
 
 
 class NODE_MT_category_utilities_bundle_base(node_add_menu.NodeMenu):
@@ -618,6 +647,7 @@ add_menus = {
     "NODE_MT_category_shader_utilities": NODE_MT_shader_node_utilities_base,
     "NODE_MT_category_shader_utilities_bundle": NODE_MT_category_utilities_bundle_base,
     "NODE_MT_category_shader_utilities_closure": NODE_MT_category_utilities_closure_base,
+    "NODE_MT_category_shader_utilities_vertex_field": NODE_MT_category_utilities_vertex_field_base,
     "NODE_MT_shader_node_add_all": NODE_MT_shader_node_all_base,
 }
 add_menus = node_add_menu.generate_menus(
@@ -642,6 +672,7 @@ swap_menus = {
     "NODE_MT_shader_node_utilities_swap": NODE_MT_shader_node_utilities_base,
     "NODE_MT_shader_node_utilities_bundle_swap": NODE_MT_category_utilities_bundle_base,
     "NODE_MT_shader_node_utilities_closure_swap": NODE_MT_category_utilities_closure_base,
+    "NODE_MT_shader_node_utilities_vertex_field_swap": NODE_MT_category_utilities_vertex_field_base,
     "NODE_MT_shader_node_swap_all": NODE_MT_shader_node_all_base,
 }
 swap_menus = node_add_menu.generate_menus(

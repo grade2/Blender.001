@@ -190,7 +190,7 @@ bool GPUCodegen::should_optimize_heuristic() const
 
 void GPUCodegen::generate_attribs()
 {
-  if (graph.attributes.is_empty()) {
+  if (graph.attributes.is_empty() && output.frame_buffer_read_count == 0) {
     output.attr_load.clear();
     return;
   }
@@ -251,6 +251,15 @@ void GPUCodegen::generate_attribs()
     iface.smooth(to_type(iface_type), var_name);
   }
 
+  /* BSL stage-interface metadata does not retain array dimensions. Emit one varying per read
+   * so every backend also accounts for its location when assigning later interfaces. */
+  output.frame_buffer_varying_names.reserve(output.frame_buffer_read_count);
+  for (int i = 0; i < output.frame_buffer_read_count; i++) {
+    output.frame_buffer_varying_names.append("matbuf_read_" + std::to_string(i));
+    char varying_name[32];
+    SNPRINTF(varying_name, "matbuf_read_%d", i);
+    iface.smooth(Type::float4_t, info.name_buffer.append_sampler_name(varying_name));
+  }
   output.attr_load = load_ss.str();
 }
 
@@ -341,9 +350,9 @@ void GPUCodegen::node_serialize(Set<StringRefNull> &used_libraries,
                                 const GPUNode *node)
 {
   if (StringRef(node->name) == "node_instance_output_index") {
-    /* This per-draw constant is declared by the EEVEE instance material create info. */
+    /* EEVEE stores the draw-relative instance index in the shading data. */
     eval_ss << "#ifdef EEVEE_INSTANCE_OUTPUT\nfloat " << node->outputs.first()
-            << " = float(instance_output_index);\n#else\nfloat " << node->outputs.first()
+            << " = float(sd.instance_output_index);\n#else\nfloat " << node->outputs.first()
             << " = 0.0;\n#endif\n";
     return;
   }
@@ -671,6 +680,17 @@ void GPUCodegen::generate_graphs()
   output.displacement = graph_serialize(
       GPU_NODE_TAG_DISPLACEMENT, graph.outlink_displacement, nullptr);
   output.thickness = graph_serialize(GPU_NODE_TAG_THICKNESS, graph.outlink_thickness, nullptr);
+  if (!graph.outlink_frame_buffers.is_empty()) {
+    output.frame_buffer = graph_serialize(GPU_NODE_TAG_FRAME_BUFFER);
+  }
+  for (GPUNode &node : graph.nodes) {
+    if (ELEM(StringRef(node.name), "node_material_buffer_read", "node_material_buffer_read_vector")) {
+      output.frame_buffer_read_count++;
+    }
+  }
+  if (output.frame_buffer_read_count > 0) {
+    output.frame_buffer_reads = graph_serialize(GPU_NODE_TAG_FRAME_BUFFER_READ);
+  }
   if (!graph.outlink_compositor.is_empty()) {
     output.composite = graph_serialize(GPU_NODE_TAG_COMPOSITOR);
   }

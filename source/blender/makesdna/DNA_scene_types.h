@@ -2713,6 +2713,12 @@ enum eSceneEEVEE_DLSSQuality : char {
   SCE_EEVEE_DLSS_PERFORMANCE = 2,
 };
 
+enum eSceneEEVEE_TransparencyNoise : int {
+  SCE_EEVEE_TRANSPARENCY_HASH = 0,
+  SCE_EEVEE_TRANSPARENCY_BLUE_NOISE = 1,
+  SCE_EEVEE_TRANSPARENCY_STBN = 2,
+};
+
 enum FastGI_Method : char {
   FAST_GI_FULL = 0,
   FAST_GI_AO_ONLY = 1,
@@ -2727,7 +2733,7 @@ struct SceneEEVEE {
   int gi_visibility_resolution = 32;
   float gi_glossy_clamp = 0;
   int gi_irradiance_pool_size = 16;
-  char _pad0[4] = {};
+  eSceneEEVEE_TransparencyNoise transparency_dither_noise = SCE_EEVEE_TRANSPARENCY_HASH;
 
   int taa_samples = 16;
   int taa_render_samples = 64;

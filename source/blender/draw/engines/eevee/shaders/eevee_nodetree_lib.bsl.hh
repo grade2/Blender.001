@@ -4,6 +4,10 @@
 
 #pragma once
 
+#ifdef MATBUF_VARYING_LIMIT_EXCEEDED
+#  error Material frame buffer reads exceed GPU varying limits
+#endif
+
 #include "draw_intersect.bsl.hh"
 #include "draw_model.bsl.hh"
 #include "draw_view.bsl.hh"
@@ -100,6 +104,12 @@ struct ShadingData {
   Thickness thickness;
 
   uint resource_id_raw;
+  int instance_output_index;
+  int matbuf_point_id;
+  bool matbuf_owner;
+  bool matbuf_evaluate;
+  int matbuf_read_count;
+  [[capacity(matbuf_read_count)]] float4 matbuf_reads[1024];
 
   /* Sampled closure parameters. */
   [[capacity(closure_bin_len)]] Reservoir<ClosureUndetermined> closure_bins[3];
@@ -138,7 +148,21 @@ struct ShadingData {
   }
 };
 
+namespace eevee {
+struct MaterialFrameBufferResources {
+  [[compilation_constant]] int matbuf_read_count;
+  [[push_constant]] int2 matbuf_config;
+  [[storage(12, read)]] const float4 (&matbuf_read)[];
+};
+struct MaterialFrameBufferVertexResources {
+  [[storage(13, write)]] float4 (&matbuf_write)[];
+  [[push_constant]] int matbuf_evaluate;
+};
+}
+
 struct KernelGlobals {
+  [[resource_table, condition(use_material_frame_buffer)]] eevee::MaterialFrameBufferResources matbuf;
+  [[resource_table, condition(use_material_frame_buffer)]] eevee::MaterialFrameBufferVertexResources matbuf_vert;
   [[resource_table]] NodeTreeRes nt;
 
   [[resource_table]] draw::View view;
@@ -225,6 +249,145 @@ struct KernelGlobals {
     return {};
   }
 };
+
+
+void material_buffer_load_reads(ShadingData &sd);
+
+float4 material_buffer_read_impl(KernelGlobals &kg, ShadingData &sd, int slot, int mode,
+                                int index, int read_id, int type)
+{
+  float4 record = float4(0.0f);
+  if (kg.pipe.use_material_frame_buffer) [[static_branch]] {
+#ifdef GPU_VERTEX_SHADER
+    uint4 header = floatBitsToUint(kg.matbuf.matbuf_read[0]);
+    uint4 bases = floatBitsToUint(kg.matbuf.matbuf_read[1]);
+    int point = mode == 0 ? sd.matbuf_point_id : index;
+    if (slot >= 0 && uint(slot) < header.z && point >= 0 && uint(point) < header.x) {
+      uint4 meta = floatBitsToUint(kg.matbuf.matbuf_read[bases.x + uint(slot)]);
+      if (meta.x == uint(type) && meta.z != 0u) {
+        record = kg.matbuf.matbuf_read[bases.y + uint(slot) * header.x + uint(point)];
+        record.xyz *= record.w;
+      }
+    }
+    if (read_id >= 0 && read_id < sd.matbuf_read_count) {
+      sd.matbuf_reads[read_id] = record;
+    }
+#else
+    if (read_id >= 0 && read_id < sd.matbuf_read_count) {
+      record = sd.matbuf_reads[read_id];
+    }
+#endif
+  }
+  return record;
+}
+
+void material_buffer_write_impl(KernelGlobals &kg, ShadingData &sd, int slot, float3 value, int type)
+{
+#ifdef GPU_VERTEX_SHADER
+  if (kg.pipe.use_material_frame_buffer) [[static_branch]] {
+    if (sd.matbuf_evaluate && sd.matbuf_owner && sd.matbuf_point_id >= 0) {
+      uint4 header = floatBitsToUint(kg.matbuf.matbuf_read[0]);
+      uint4 bases = floatBitsToUint(kg.matbuf.matbuf_read[1]);
+      if (slot >= 0 && uint(slot) < header.z && uint(sd.matbuf_point_id) < header.x) {
+        uint4 meta = floatBitsToUint(kg.matbuf.matbuf_read[bases.x + uint(slot)]);
+        if (meta.x == uint(type) && meta.y == 1u && meta.z != 0u) {
+          kg.matbuf_vert.matbuf_write[uint(slot) * header.x + uint(sd.matbuf_point_id)] =
+              float4(value, 1.0f);
+        }
+      }
+    }
+  }
+#endif
+}
+
+void material_buffer_vertex_info_impl(KernelGlobals &kg, ShadingData &sd, int &index, int &count)
+{
+  index = -1;
+  count = 0;
+#ifdef GPU_VERTEX_SHADER
+  if (kg.pipe.use_material_frame_buffer) [[static_branch]] {
+    index = sd.matbuf_point_id;
+    count = int(floatBitsToUint(kg.matbuf.matbuf_read[0].x));
+  }
+#endif
+}
+
+void material_buffer_neighbor_impl(KernelGlobals &kg, ShadingData &sd, int index, int ordinal,
+                                  int &neighbor, int &count, float &valid)
+{
+  neighbor = -1;
+  count = 0;
+  valid = 0.0f;
+#ifdef GPU_VERTEX_SHADER
+  if (kg.pipe.use_material_frame_buffer) [[static_branch]] {
+    uint4 header = floatBitsToUint(kg.matbuf.matbuf_read[0]);
+    uint4 bases = floatBitsToUint(kg.matbuf.matbuf_read[1]);
+    uint4 adjacency = floatBitsToUint(kg.matbuf.matbuf_read[2]);
+    if (index >= 0 && uint(index) < header.x) {
+      uint2 range = floatBitsToUint(kg.matbuf.matbuf_read[bases.w + uint(index)].xy);
+      count = int(range.y);
+      if (ordinal >= 0 && uint(ordinal) < range.y && range.x + uint(ordinal) < adjacency.y) {
+        neighbor = int(floatBitsToUint(kg.matbuf.matbuf_read[adjacency.x + range.x + uint(ordinal)].x));
+        valid = (neighbor >= 0 && uint(neighbor) < header.x) ? 1.0f : 0.0f;
+      }
+    }
+  }
+#endif
+}
+
+float4 material_buffer_statistics_impl(KernelGlobals &kg, int slot)
+{
+  if (kg.pipe.use_material_frame_buffer) [[static_branch]] {
+    uint4 header = floatBitsToUint(kg.matbuf.matbuf_read[0]);
+    if (slot >= 0 && uint(slot) < header.z) {
+      uint base = floatBitsToUint(kg.matbuf.matbuf_read[2].z);
+      return kg.matbuf.matbuf_read[base + uint(slot)];
+    }
+  }
+  return float4(0.0f);
+}
+
+float4 material_buffer_neighborhood_impl(KernelGlobals &kg, ShadingData &sd, int slot,
+                                         int &count)
+{
+  count = 0;
+  float4 result = float4(0.0f);
+#ifdef GPU_VERTEX_SHADER
+  if (kg.pipe.use_material_frame_buffer) [[static_branch]] {
+    uint4 header = floatBitsToUint(kg.matbuf.matbuf_read[0]);
+    uint4 bases = floatBitsToUint(kg.matbuf.matbuf_read[1]);
+    int point = sd.matbuf_point_id;
+    if (slot >= 0 && uint(slot) < header.z && point >= 0 && uint(point) < header.x) {
+      uint4 meta = floatBitsToUint(kg.matbuf.matbuf_read[bases.x + uint(slot)]);
+      uint state_base = bases.y + uint(slot) * header.x;
+      float4 center = kg.matbuf.matbuf_read[state_base + uint(point)];
+      if (meta.x == 0u && meta.z != 0u && center.w != 0.0f) {
+        uint2 adjacency = floatBitsToUint(kg.matbuf.matbuf_read[2].xy);
+        uint2 range = floatBitsToUint(kg.matbuf.matbuf_read[bases.w + uint(point)].xy);
+        for (uint i = 0u; i < range.y && range.x + i < adjacency.y; i++) {
+          uint neighbor = floatBitsToUint(kg.matbuf.matbuf_read[adjacency.x + range.x + i].x);
+          if (neighbor >= header.x || neighbor == uint(point)) {
+            continue;
+          }
+          float4 sample_value = kg.matbuf.matbuf_read[state_base + neighbor];
+          if (sample_value.w == 0.0f) {
+            continue;
+          }
+          result.x = count == 0 ? sample_value.x : min(result.x, sample_value.x);
+          result.y = count == 0 ? sample_value.x : max(result.y, sample_value.x);
+          result.z += sample_value.x;
+          result.w += sample_value.x - center.x;
+          count++;
+        }
+      }
+    }
+  }
+#endif
+  if (count > 0) {
+    result.z /= float(count);
+  }
+  return result;
+}
 
 void closure_weights_reset(KernelGlobals &kg, ShadingData &sd, float closure_rand)
 {

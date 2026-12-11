@@ -114,6 +114,7 @@ enum eGPUMaterialFlag {
   GPU_MATFLAG_IBL = (1 << 27),
 
   /* Tells the render engine the material was just compiled or updated. */
+  GPU_MATFLAG_FRAME_BUFFER = (1 << 28),
   GPU_MATFLAG_UPDATED = (1 << 29),
 };
 ENUM_OPERATORS(eGPUMaterialFlag);
@@ -614,6 +615,10 @@ struct GPUCodegenOutput {
   std::string attr_load;
   /* Node-tree functions calls. */
   GPUGraphOutput displacement;
+  GPUGraphOutput frame_buffer;
+  GPUGraphOutput frame_buffer_reads;
+  int frame_buffer_read_count = 0;
+  Vector<std::string> frame_buffer_varying_names;
   GPUGraphOutput surface;
   GPUGraphOutput volume;
   GPUGraphOutput thickness;
@@ -702,6 +707,20 @@ void GPU_material_output_displacement(GPUMaterial *material, GPUNodeLink *link);
 void GPU_material_output_thickness(GPUMaterial *material, GPUNodeLink *link);
 
 void GPU_material_add_output_link_aov(GPUMaterial *material, GPUNodeLink *link, int hash);
+enum class GPUFrameBufferStateType : uint8_t { Float = 0, Vector = 1 };
+struct GPUFrameBufferState {
+  std::string name;
+  GPUFrameBufferStateType type;
+  int writers;
+  int slot;
+  bool valid;
+};
+int GPU_material_frame_buffer_register(GPUMaterial *material,
+                                       StringRef name,
+                                       GPUFrameBufferStateType type,
+                                       bool is_write);
+Span<const GPUFrameBufferState> GPU_material_frame_buffers(const GPUMaterial *material);
+void GPU_material_frame_buffer_add_write(GPUMaterial *material, GPUNodeLink *link);
 
 void GPU_material_add_output_link_composite(GPUMaterial *material, GPUNodeLink *link);
 

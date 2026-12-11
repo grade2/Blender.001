@@ -417,10 +417,10 @@ struct Draw {
 };
 
 struct DrawMulti {
-  Batch *batch;
   DrawMultiBuf *multi_draw_buf;
   uint group_first;
   uint uuid;
+  int instance_start_location;
 
   void execute(RecordingState &state) const;
   std::string serialize(const std::string &line_prefix) const;
@@ -583,9 +583,12 @@ class DrawCommandBuf {
                    ResourceIDRange id_range,
                    uint custom_id,
                    GPUPrimType expanded_prim_type,
-                   uint16_t expanded_prim_len)
+                   uint16_t expanded_prim_len,
+                   int instance_start_location = -1)
   {
     BLI_assert(batch != nullptr);
+    BLI_assert(instance_start_location == -1);
+    UNUSED_VARS_NDEBUG(instance_start_location);
     vertex_first = vertex_first != -1 ? vertex_first : 0;
     instance_len = instance_len != -1 ? instance_len : 1;
 
@@ -680,6 +683,7 @@ class DrawMultiBuf {
   uint prototype_count_ = 0;
   /** Used items in the resource_id_buf_. Not it's allocated length. */
   uint resource_id_count_ = 0;
+  int view_len_ = 1;
 
  public:
   void clear()
@@ -704,7 +708,8 @@ class DrawMultiBuf {
                    ResourceIDRange id_range,
                    uint custom_id,
                    GPUPrimType expanded_prim_type,
-                   uint16_t expanded_prim_len)
+                   uint16_t expanded_prim_len,
+                   int instance_start_location = -1)
   {
     BLI_assert(batch != nullptr);
     /* Custom draw-calls cannot be batched and will produce one group per draw. */
@@ -715,10 +720,13 @@ class DrawMultiBuf {
     instance_len = instance_len != -1 ? instance_len : 1;
 
     /* If there was some state changes since previous call, we have to create another command. */
-    if (headers.is_empty() || headers.last().type != Type::DrawMulti) {
+    if (headers.is_empty() || headers.last().type != Type::DrawMulti ||
+        instance_start_location != -1 || commands.last().draw_multi.instance_start_location != -1)
+    {
       uint index = commands.append_and_get_index({});
       headers.append({Type::DrawMulti, index});
-      commands[index].draw_multi = {batch, this, uint(-1), header_id_counter_++};
+      commands[index].draw_multi = {
+          this, uint(-1), header_id_counter_++, instance_start_location};
     }
 
     DrawMulti &cmd = commands.last().draw_multi;

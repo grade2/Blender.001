@@ -66,6 +66,11 @@ struct ObjectInfos {
 struct ShadingData {
   /** Fragment coordinate. */
   float4 frag_co;
+  int matbuf_point_id;
+  bool matbuf_owner;
+  bool matbuf_evaluate;
+  int matbuf_read_count;
+  [[capacity(matbuf_read_count)]] float4 matbuf_reads[1024];
   /** World position. */
   packed_float3 P;
   /** Surface Normal. Normalized, overridden by bump displacement. */
@@ -130,6 +135,38 @@ struct KernelGlobals {
     return {};
   }
 };
+
+float4 material_buffer_read_impl(KernelGlobals & /*kg*/, ShadingData & /*sd*/, int /*slot*/,
+                                int /*mode*/, int /*index*/, int /*read_id*/, int /*type*/)
+{
+  return float4(0.0f);
+}
+void material_buffer_write_impl(KernelGlobals & /*kg*/, ShadingData & /*sd*/, int /*slot*/,
+                               float3 /*value*/, int /*type*/) {}
+void material_buffer_vertex_info_impl(KernelGlobals & /*kg*/, ShadingData & /*sd*/,
+                                     int &index, int &count)
+{
+  index = -1;
+  count = 0;
+}
+void material_buffer_neighbor_impl(KernelGlobals & /*kg*/, ShadingData & /*sd*/, int /*index*/,
+                                  int /*ordinal*/, int &neighbor, int &count, float &valid)
+{
+  neighbor = -1;
+  count = 0;
+  valid = 0.0f;
+}
+
+float4 material_buffer_statistics_impl(KernelGlobals & /*kg*/, int /*slot*/)
+{
+  return float4(0.0f);
+}
+float4 material_buffer_neighborhood_impl(KernelGlobals & /*kg*/, ShadingData & /*sd*/,
+                                         int /*slot*/, int &count)
+{
+  count = 0;
+  return float4(0.0f);
+}
 
 /* Closure Nodes. */
 

@@ -1039,8 +1039,8 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
   GPUCodegenOutput &codegen = *codegen_;
   ShaderCreateInfo &info = *reinterpret_cast<ShaderCreateInfo *>(codegen.create_info);
   const bool is_instance_output = (shader_uuid >> instance_output_uuid_shift) != 0;
+  info.compilation_constant(gpu::shader::Type::bool_t, "use_instance_output", is_instance_output);
   if (is_instance_output) {
-    info.push_constant(gpu::shader::Type::int_t, "instance_output_index");
     info.define("EEVEE_INSTANCE_OUTPUT");
   }
 
@@ -1212,6 +1212,17 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
       gpu::shader::Type::int_t, "light_closure_count_transmit", max(1, transmit_eval_count));
 
   /* Enabling barycentric coordinate only works for triangle primitives. */
+  const bool use_material_frame_buffer = !is_instance_output &&
+                                         geometry_type == MAT_GEOM_MESH &&
+                                         pipeline_type == MAT_PIPE_DEFERRED &&
+                                         GPU_material_flag_get(gpumat, GPU_MATFLAG_FRAME_BUFFER);
+  info.compilation_constant(gpu::shader::Type::bool_t, "use_material_frame_buffer", use_material_frame_buffer);
+  const int frame_read_count = codegen.frame_buffer_read_count;
+  info.compilation_constant(gpu::shader::Type::int_t, "matbuf_read_count", max(1, frame_read_count));
+  if (frame_read_count > 1024 || frame_read_count * 4 > GPU_max_varying_floats()) {
+    fprintf(stderr, "Material frame buffer: %d reads exceed GPU varying limits.\n", frame_read_count);
+    info.define("MATBUF_VARYING_LIMIT_EXCEEDED");
+  }
   bool use_barycentric = GPU_material_flag_get(gpumat, GPU_MATFLAG_BARYCENTRIC) &&
                          geometry_type == MAT_GEOM_MESH;
   info.compilation_constant(gpu::shader::Type::bool_t, "use_barycentric", use_barycentric);
@@ -1402,11 +1413,14 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
                                          (displacement_type != MAT_DISPLACEMENT_BUMP) &&
                                          !ELEM(geometry_type, MAT_GEOM_WORLD, MAT_GEOM_VOLUME);
 
+    const bool use_vertex_frame_buffer = use_material_frame_buffer && !codegen.frame_buffer.empty();
+    const bool use_vertex_frame_reads = use_material_frame_buffer && !codegen.frame_buffer_reads.empty();
+
     Vector<StringRefNull> dependencies = {};
     /* Needed for KernelGlobals and ShadingData. */
     dependencies.append("eevee_nodetree_lib.bsl.hh");
 
-    if (use_vertex_displacement) {
+    if (use_vertex_displacement || use_vertex_frame_buffer || use_vertex_frame_reads) {
       for (const auto &graph : codegen.material_functions) {
         vert_gen << graph.serialized;
         dependencies.extend(graph.dependencies);
@@ -1426,6 +1440,27 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
       dependencies.extend(codegen.displacement.dependencies);
     }
 
+    vert_gen << "void nodetree_frame_buffer_reads_vert(KernelGlobals kg, _ref(ShadingData, sd))\n{\n";
+    vert_gen << "sd.matbuf_read_count = " << codegen.frame_buffer_read_count << ";\n";
+    if (use_vertex_frame_reads) {
+      vert_gen << codegen.frame_buffer_reads.serialized;
+      dependencies.extend(codegen.frame_buffer_reads.dependencies);
+      for (int i = 0; i < codegen.frame_buffer_read_count; i++) {
+        vert_gen << "var_attrs." << codegen.frame_buffer_varying_names[i]
+                 << " = sd.matbuf_reads[" << i << "];\n";
+      }
+    }
+    vert_gen << "}\n\n";
+
+    vert_gen << "void nodetree_frame_buffer_vert(KernelGlobals kg, _ref(ShadingData, sd))\n";
+    vert_gen << "{\n";
+    if (use_vertex_frame_buffer) {
+      vert_gen << codegen.frame_buffer.serialized;
+      dependencies.append("eevee_geom_types_lib.bsl.hh");
+      dependencies.extend(codegen.frame_buffer.dependencies);
+    }
+    vert_gen << "}\n\n";
+
     info.generated_sources.append(
         {"eevee_nodetree_vert_lib.bsl.hh", dependencies, vert_gen.str()});
   }
@@ -1435,6 +1470,16 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
     dependencies.append("eevee_nodetree_type.bsl.hh");
     dependencies.append("eevee_geom_types_lib.bsl.hh");
     dependencies.append("eevee_nodetree_lib.bsl.hh");
+
+    frag_gen << "void material_buffer_load_reads(_ref(ShadingData, sd))\n{\n";
+    frag_gen << "sd.matbuf_read_count = " << (use_material_frame_buffer ? codegen.frame_buffer_read_count : 0) << ";\n";
+    if (use_material_frame_buffer) {
+      for (int i = 0; i < codegen.frame_buffer_read_count; i++) {
+        frag_gen << "sd.matbuf_reads[" << i << "] = var_attrs."
+                 << codegen.frame_buffer_varying_names[i] << ";\n";
+      }
+    }
+    frag_gen << "}\n\n";
 
     for (const auto &graph : codegen.material_functions) {
       frag_gen << graph.serialized;

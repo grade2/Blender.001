@@ -162,6 +162,12 @@ void ShadingView::render()
   inst_.pipelines.background.render(render_view_, combined_fb_);
 
   inst_.film.rr_capture_guides(main_view_);
+  /* The viewport TAA sample index does not restart on every timeline frame. */
+  if (!inst_.camera.is_panoramic() &&
+      (inst_.is_viewport() || inst_.sampling.sample_index() == 1))
+  {
+    inst_.material_frame_buffer.evaluate(inst_, render_view_);
+  }
   inst_.gbuffer.release();
 
   inst_.volume.draw_compute(main_view_, extent_);

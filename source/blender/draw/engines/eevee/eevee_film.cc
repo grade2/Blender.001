@@ -1062,6 +1062,8 @@ void Film::dlss_init(const int2 &output_extent)
   dlss_reset_ = dlss_reset_ || history->camera != inst_.camera_orig_object ||
                 (!consecutive && (!viewport || history->frame != frame));
   history->camera = inst_.camera_orig_object;
+  dlss_reset_ |= history->transparency_noise != scene.eevee.transparency_dither_noise;
+  history->transparency_noise = scene.eevee.transparency_dither_noise;
 
   rr_enabled_ = use_rr;
   data_.use_dlss_resolution = true;

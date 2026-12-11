@@ -163,10 +163,55 @@ def check_backfaces(scene, material, filepath, zone_output, emission, backfacing
     assert_samples(scene, filepath, 'Native backs culled, instance backs visible', native=False, count=3)
 
 
+def make_overlapping_layers(material, zone_output, emission, offset_x):
+    tree = material.node_tree
+    # All three instances project onto the same pixels. Each contributes a distinct
+    # red value at half opacity, so the result depends on instance submission order.
+    offset_x.node.inputs[1].default_value = 0.0
+    transparent = tree.nodes.new('ShaderNodeBsdfTransparent')
+    mix = tree.nodes.new('ShaderNodeMixShader')
+    mix.inputs[0].default_value = 0.5
+    tree.links.new(transparent.outputs[0], mix.inputs[1])
+    tree.links.new(emission, mix.inputs[2])
+    tree.links.new(mix.outputs[0], zone_output.inputs['Surface'])
+
+
+def assert_layer_samples(scene, filepath, label, visible):
+    # Premultiplied source-over in ascending Index order: 0, 1, then 2.
+    expected = (0.4436, 0.6123, 0.4810, 0.875)
+    native, layers, *_ = render_samples(scene, filepath)
+    print(f'{label}: native={native}, layers={layers}', flush=True)
+    assert all(abs(a - b) < 0.02 for a, b in zip(native, (*NATIVE_RGB, 1.0))), (label, native)
+    if visible:
+        assert all(abs(a - b) < 0.02 for a, b in zip(layers, expected)), (label, layers, expected)
+    else:
+        assert layers[3] < 0.01, (label, layers, 'expected transparent')
+
+
+def check_back_faces_only(scene, material, filepath, zone_output, emission, offset_x):
+    make_overlapping_layers(material, zone_output, emission, offset_x)
+    assert_layer_samples(scene, filepath, 'Default draws overlapping fronts in ascending order', visible=True)
+    zone_output.use_back_faces_only = True
+    assert_layer_samples(scene, filepath, 'Back Faces Only culls overlapping fronts', visible=False)
+
+    scene.camera.location.z = -8.0
+    scene.camera.rotation_euler.x = math.pi
+    assert_layer_samples(scene, filepath, 'Back Faces Only draws overlapping backs in ascending order', visible=True)
+    zone_output.use_back_faces_only = False
+    assert_layer_samples(scene, filepath, 'Disabled option draws overlapping backs in ascending order', visible=True)
+
+    scene.camera.location.z = 0.0
+    scene.camera.rotation_euler.x = 0.0
+    assert_layer_samples(scene, filepath, 'Disabled option restores overlapping fronts', visible=True)
+    offset_x.node.inputs[1].default_value = STEP
+
+
 def check_live_edits():
     scene, material = make_scene()
     tree = material.node_tree
     count, zone_output, emission, _, offset = make_zone(tree)
+    assert hasattr(zone_output, 'use_back_faces_only'), 'Instance Output is missing the back-faces-only option'
+    assert zone_output.use_back_faces_only is False
     bpy.context.view_layer.update()
     updates = set()
 
@@ -178,6 +223,13 @@ def check_live_edits():
         count.default_value = 2
         bpy.context.view_layer.update()
         assert material in updates, 'Instance count edit did not update the material'
+
+        for enabled in (True, False):
+            updates.clear()
+            zone_output.use_back_faces_only = enabled
+            bpy.context.view_layer.update()
+            assert zone_output.use_back_faces_only is enabled
+            assert material in updates, ('Back Faces Only edit did not update the material', enabled)
 
         updates.clear()
         offset.default_value += 0.5
@@ -214,6 +266,7 @@ def main():
         assert_samples(scene, filepath, 'Offscreen source, visible instances', native=False, count=3)
         source.location.x = SOURCE[0]
         offset_x.default_value = FIRST_INSTANCE[0] - SOURCE[0]
+        check_back_faces_only(scene, material, filepath, zone_output, emission, offset_x)
         check_backfaces(scene, material, filepath, zone_output, emission, backfacing)
 
 

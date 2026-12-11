@@ -255,7 +255,8 @@ class ForwardPipeline {
                        GPUMaterial *gpumat,
                        PassMain::Sub *&r_prepass_subpass,
                        PassMain::Sub *&r_material_subpass,
-                       bool is_instance_output = false);
+                       bool is_instance_output = false,
+                       bool back_faces_only = false);
 
   bool use_colored_transparency() const;
 
@@ -761,7 +762,8 @@ class UtilityTexture : public Texture {
 
   static constexpr int lut_size = UTIL_TEX_SIZE;
   static constexpr int lut_size_sqr = lut_size * lut_size;
-  static constexpr int layer_count = UTIL_BSDF_LAYER + UTIL_BSDF_LAYER_COUNT;
+  static constexpr int layer_count = UTIL_TRANSPARENCY_STBN_LAYER + UTIL_TRANSPARENCY_STBN_DEPTH / 4;
+  static void fill_transparency_stbn(MutableSpan<Layer> layers);
 
  public:
   UtilityTexture()
@@ -841,6 +843,7 @@ class UtilityTexture : public Texture {
         }
       }
     }
+    fill_transparency_stbn(data.as_mutable_span());
     GPU_texture_update_mipmap(*this, 0, GPU_DATA_FLOAT, data.data());
   }
 

@@ -8,7 +8,15 @@
  * An instance contains all structures needed to do a complete render.
  */
 
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <climits>
+#include <cstdint>
+#include <cstring>
+
 #include "CLG_log.h"
+#include "MEM_guardedalloc.h"
 
 #include "BKE_camera.h"
 #include "BKE_global.hh"
@@ -29,11 +37,14 @@
 
 #include "ED_screen.hh"
 #include "ED_view3d.hh"
+#include "GPU_capabilities.hh"
 #include "GPU_context.hh"
+#include "GPU_state.hh"
 #include "GPU_pass.hh"
 #include "GPU_work_in_flight.hh"
 #include "IMB_imbuf_types.hh"
 
+#include "RE_engine.h"
 #include "RE_pipeline.h"
 
 #include "eevee_instance.hh"
@@ -47,6 +58,238 @@
 namespace blender::eevee {
 
 CLG_LogRef Instance::log = {"eevee"};
+
+MaterialFrameBuffer::~MaterialFrameBuffer()
+{
+  begin_sync();
+  if (zero_points_) {
+    GPU_storagebuf_free(zero_points_);
+    GPU_storagebuf_free(zero_vertices_);
+  }
+}
+
+void MaterialFrameBuffer::set_history(MaterialFrameBufferHistory *history)
+{
+  history_ = history;
+}
+
+void MaterialFrameBuffer::begin_frame(const int frame)
+{
+  captured_ = false;
+  if (history_) {
+    history_->begin_frame(frame);
+  }
+}
+
+void MaterialFrameBuffer::begin_sync()
+{
+  for (gpu::StorageBuf *buffer : point_buffers_) {
+    GPU_storagebuf_free(buffer);
+  }
+  point_buffers_.clear();
+  targets_.clear();
+}
+
+bool MaterialFrameBuffer::has_history() const
+{
+  return history_ != nullptr;
+}
+
+void MaterialFrameBuffer::draw(draw::PassMain::Sub &pass,
+                               GPUMaterial *material,
+                               draw::Batch &geometry,
+                               const draw::ResourceHandleRange handle,
+                               const MaterialFrameBufferKey &key,
+                               const int points_num,
+                               const Span<int> corner_verts,
+                               const Span<int> point_corners,
+                               const int corners_num,
+                               const Span<int2> adjacency,
+                               const Span<int> neighbors)
+{
+  gpu::Shader *shader = GPU_material_get_shader(material);
+  if (!shader || GPU_shader_get_uniform(shader, "matbuf_evaluate") == -1) {
+    pass.draw(&geometry, handle);
+    return;
+  }
+  if (!zero_points_) {
+    const float4 zeros[3] = {};
+    zero_points_ = GPU_storagebuf_create_ex(
+        sizeof(float4), zeros, GPU_USAGE_STATIC, "EEVEE Empty State Output");
+    zero_vertices_ = GPU_storagebuf_create_ex(
+        sizeof(zeros), zeros, GPU_USAGE_STATIC, "EEVEE Empty State Input");
+  }
+  gpu::StorageBuf *input = zero_vertices_;
+  const Span<const GPUFrameBufferState> states = GPU_material_frame_buffers(material);
+  int2 config(0);
+  const int64_t state_records = int64_t(points_num) * states.size();
+  const int64_t meta_base = 3;
+  const int64_t previous_base = meta_base + states.size();
+  const int64_t corner_base = previous_base + state_records;
+  const int64_t adjacency_base = corner_base + corners_num;
+  const int64_t neighbor_base = adjacency_base + points_num;
+  const int64_t statistics_base = neighbor_base + neighbors.size();
+  const int64_t records_num = statistics_base + states.size();
+  if (history_ && points_num > 0 && corners_num > 0 &&
+      corner_verts.size() == corners_num && point_corners.size() == points_num &&
+      adjacency.size() == points_num && records_num <= INT_MAX &&
+      uint64_t(records_num) * sizeof(float4) <= GPU_max_storage_buffer_size() &&
+      uint64_t(state_records) * sizeof(float4) <= GPU_max_storage_buffer_size())
+  {
+    const auto bits = [](int value) { return std::bit_cast<float>(uint32_t(value)); };
+    const auto record = [&](int x, int y = 0, int z = 0, int w = 0) {
+      return float4(bits(x), bits(y), bits(z), bits(w));
+    };
+    Vector<float4> packed(records_num, float4(0.0f));
+    Vector<float4> values(std::max<int64_t>(1, state_records), float4(0.0f));
+    Vector<MaterialFrameBufferKey> keys;
+    Vector<bool> writable;
+    bool has_writer = false;
+    packed[0] = record(points_num, corners_num, int(states.size()), 1);
+    packed[1] = record(int(meta_base), int(previous_base), int(corner_base), int(adjacency_base));
+    packed[2] = record(int(neighbor_base), int(neighbors.size()), int(statistics_base));
+    for (const GPUFrameBufferState &state : states) {
+      MaterialFrameBufferKey state_key = key;
+      state_key.buffer_name = state.name;
+      state_key.buffer_type = int(state.type);
+      keys.append(state_key);
+      const bool can_write = state.valid && state.writers == 1;
+      writable.append(can_write);
+      has_writer |= can_write;
+      packed[meta_base + state.slot] = record(int(state.type), state.writers, state.valid);
+      if (state.valid) {
+        const MaterialFrameBufferSnapshot *previous = history_->previous(state_key);
+        if (previous && previous->points.size() == points_num) {
+          values.as_mutable_span()
+              .slice(int64_t(state.slot) * points_num, points_num)
+              .copy_from(previous->points.as_span());
+          packed[statistics_base + state.slot] = float4(previous->statistics,
+                                                       bits(previous->valid_count));
+        }
+      }
+    }
+    if (state_records > 0) {
+      packed.as_mutable_span().slice(previous_base, state_records).copy_from(values.as_span().take_front(state_records));
+    }
+    for (const int corner : corner_verts.index_range()) {
+      const int point = corner_verts[corner];
+      packed[corner_base + corner] = record(point, point_corners[point] == corner);
+    }
+    for (const int point : adjacency.index_range()) {
+      packed[adjacency_base + point] = record(adjacency[point].x, adjacency[point].y);
+    }
+    for (const int64_t i : neighbors.index_range()) {
+      packed[neighbor_base + i] = record(neighbors[i]);
+    }
+    input = GPU_storagebuf_create_ex(
+        packed.size() * sizeof(float4), packed.data(), GPU_USAGE_STATIC, "EEVEE Packed Previous States");
+    point_buffers_.append(input);
+    config = int2(corners_num, int(states.size()));
+    if (!captured_ && has_writer && history_->needs_capture()) {
+      gpu::StorageBuf *output = GPU_storagebuf_create_ex(
+          values.size() * sizeof(float4), values.data(), GPU_USAGE_DYNAMIC, "EEVEE Packed Next States");
+      point_buffers_.append(output);
+      targets_.append({std::move(keys), std::move(writable), points_num, corners_num,
+                       material, &geometry, handle, input, output});
+    }
+  }
+  draw::PassMain::Sub &object_pass = pass.sub("MaterialFrameBuffer");
+  object_pass.bind_ssbo("matbuf_read", input);
+  object_pass.bind_ssbo("matbuf_write", zero_points_);
+  object_pass.push_constant("matbuf_config", config);
+  object_pass.push_constant("matbuf_evaluate", 0);
+  object_pass.draw(&geometry, handle);
+}
+
+void MaterialFrameBuffer::evaluate(Instance &inst, draw::View &view)
+{
+  if (captured_ || targets_.is_empty() || !history_ || !history_->needs_capture()) {
+    return;
+  }
+  for (const Target &target : targets_) {
+    /* VBOs are populated after sync. Borrow them only now, without the triangle index buffer. */
+    gpu::Batch *source = target.geometry->gpu_batch();
+    gpu::Batch *batch = GPU_batch_create(GPU_PRIM_POINTS, source->verts[0], nullptr);
+    for (int i = 1; i < GPU_BATCH_VBO_MAX_LEN; i++) {
+      if (source->verts[i]) {
+        GPU_batch_vertbuf_add(batch, source->verts[i], false);
+      }
+    }
+    draw::PassSimple evaluate_ps("Material Frame Buffer Vertices");
+    evaluate_ps.init();
+    evaluate_ps.state_set(DRW_STATE_NO_DRAW);
+    evaluate_ps.material_set(*inst.manager, target.material, false, inst.anisotropic_filtering);
+    /* Vulkan tracks the full material interface even with rasterization discarded. */
+    inst.gbuffer.bind_optional_layers(evaluate_ps);
+    evaluate_ps.bind_image(RBUFS_COLOR_SLOT, &inst.render_buffers.rp_color_tx);
+    evaluate_ps.bind_image(RBUFS_VALUE_SLOT, &inst.render_buffers.rp_value_tx);
+    evaluate_ps.bind_image(RBUFS_CRYPTOMATTE_SLOT, &inst.render_buffers.cryptomatte_tx);
+    evaluate_ps.bind_resources(inst.uniform_data);
+    evaluate_ps.bind_resources(inst.sampling);
+    evaluate_ps.bind_resources(inst.velocity);
+    evaluate_ps.bind_resources(inst.hiz_buffer.front);
+    evaluate_ps.bind_resources(inst.cryptomatte);
+    evaluate_ps.bind_texture(RBUFS_UTILITY_TEX_SLOT, inst.pipelines.utility_tx);
+    const bool is_hybrid = GPU_material_flag_get(target.material, GPU_MATFLAG_SHADER_TO_RGBA) ||
+                           GPU_material_flag_get(target.material, GPU_MATFLAG_LIGHTING);
+    if (is_hybrid) {
+      evaluate_ps.bind_resources(inst.lights);
+      evaluate_ps.bind_resources(inst.shadows);
+      evaluate_ps.bind_resources(inst.planar_probes);
+      evaluate_ps.bind_texture(HIZ_PREVIOUS_LAYER_TEX_SLOT, &inst.hiz_buffer.back.ref_tx_);
+      /* Only satisfy the discarded fragment interface; no fragment samples this texture. */
+      evaluate_ps.bind_texture(RADIANCE_PREVIOUS_LAYER_TEX_SLOT, &inst.render_buffers.combined_tx);
+    }
+    if (is_hybrid || GPU_material_flag_get(target.material, GPU_MATFLAG_IBL)) {
+      evaluate_ps.bind_resources(inst.sphere_probes);
+      evaluate_ps.bind_resources(inst.volume_probes);
+    }
+    if (GPU_material_flag_get(target.material, GPU_MATFLAG_RAYCAST)) {
+      /* Descriptor safety does not make screen-space raycasts vertex-domain evaluation. */
+      evaluate_ps.bind_texture(RAYCAST_DEPTH_TEX_SLOT, &inst.render_buffers.raycast_depth_tx);
+      evaluate_ps.bind_texture(OBJECT_ID_TEX_SLOT, &inst.render_buffers.object_id_tx);
+      evaluate_ps.bind_texture(PREPASS_NORMAL_TEX_SLOT, &inst.render_buffers.prepass_normal_tx);
+    }
+    evaluate_ps.bind_ssbo("matbuf_read", target.vertex_data);
+    evaluate_ps.bind_ssbo("matbuf_write", target.output);
+    int2 config(target.corners_num, int(target.keys.size()));
+    evaluate_ps.push_constant("matbuf_config", config);
+    evaluate_ps.push_constant("matbuf_evaluate", 1);
+    draw::Batch point_batch(batch, false);
+    evaluate_ps.draw(&point_batch, 1, target.corners_num, 0, target.handle);
+    inst.manager->submit(evaluate_ps, view);
+    GPU_memory_barrier(GPU_BARRIER_BUFFER_UPDATE);
+    Vector<float4> values(int64_t(target.points_num) * target.keys.size());
+    GPU_storagebuf_read(target.output, values.data());
+    for (const int64_t slot : target.keys.index_range()) {
+      if (!target.writable[slot]) {
+        continue;
+      }
+      Vector<float4> state_values(values.as_span().slice(slot * target.points_num, target.points_num));
+      for (float4 &value : state_values) {
+        if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z)) {
+          value = float4(0.0f);
+        }
+      }
+      history_->stage(target.keys[slot], std::move(state_values));
+    }
+    GPU_batch_discard(batch);
+  }
+  captured_ = true;
+}
+
+void MaterialFrameBuffer::finish_frame(const bool canceled)
+{
+  if (!history_) {
+    return;
+  }
+  if (canceled) {
+    history_->discard();
+  }
+  else if (captured_) {
+    history_->commit();
+  }
+}
 
 void *Instance::debug_scope_render_frame = nullptr;
 void *Instance::debug_scope_render_sample = nullptr;
@@ -161,6 +404,13 @@ void Instance::init(const int2 &output_res,
   rv3d = rv3d_;
   manager = DRW_manager_get();
   update_eval_members();
+  if (is_viewport()) {
+    material_frame_buffer.set_history(draw_ctx->is_viewport_image_render() ||
+                                              draw_ctx->is_viewport_xr() ?
+                                          nullptr :
+                                          &viewport_material_frame_history);
+  }
+  material_frame_buffer.begin_frame(scene->r.cfra);
 
   info_ = "";
 
@@ -233,6 +483,14 @@ void Instance::init(const int2 &output_res,
   sampling.init(scene);
   camera.init();
   film.init(output_res, output_rect);
+  const int transparency_noise = scene->eevee.transparency_dither_noise;
+  if (is_viewport() && pipelines.data.transparency_noise != transparency_noise) {
+    sampling.reset();
+    film.reset_transparency_noise_history();
+    transparency_noise_viewport_phase_ = 0;
+  }
+  pipelines.data.transparency_noise = transparency_noise;
+  transparency_noise_frame_ = uint(scene->r.cfra);
   render_buffers.init();
   ambient_occlusion.init();
   velocity.init();
@@ -374,6 +632,7 @@ void Instance::begin_sync()
     return;
   }
 
+  material_frame_buffer.begin_sync();
   materials.begin_sync();
   velocity.begin_sync(); /* NOTE: Also syncs camera. */
   lights.begin_sync();
@@ -586,6 +845,15 @@ void Instance::render_sample()
     /* Critical section. Potential gpu::Shader concurrent usage. */
     DRW_submission_start();
 
+    if (pipelines.data.transparency_noise == SCE_EEVEE_TRANSPARENCY_STBN) {
+      const uint phase = is_viewport() ? transparency_noise_viewport_phase_++ :
+                                        transparency_noise_frame_ + uint(sampling.sample_index());
+      pipelines.data.transparency_noise_phase = phase;
+      CLOG_DEBUG(&Instance::log,
+                 "Transparency STBN %s phase %u",
+                 is_viewport() ? "viewport" : "render",
+                 phase % UTIL_TRANSPARENCY_STBN_DEPTH);
+    }
     sampling.step();
     film.update_sample_table();
     uniform_data.push_update();
@@ -737,6 +1005,7 @@ void Instance::render_frame(RenderEngine *engine, RenderLayer *render_layer, con
   this->film.cryptomatte_sort();
 
   this->render_read_result(engine, render_layer, view_name);
+  material_frame_buffer.finish_frame(RE_engine_test_break(engine));
 
   if (!is_viewport()) {
     double time_elapsed = BLI_time_now_seconds() - start_time;
@@ -773,6 +1042,7 @@ void Instance::draw_viewport()
   }
 
   render_sample();
+  material_frame_buffer.finish_frame(false);
   velocity.step_swap();
 
   if (is_viewport_compositor_used) {

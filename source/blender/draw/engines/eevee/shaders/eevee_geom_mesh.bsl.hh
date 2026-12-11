@@ -19,6 +19,10 @@ struct GeomMeshVertIn {
   [[attribute(1)]] float3 nor;
 };
 
+struct GeomInstanceOutput {
+  [[push_constant]] int instance_output_first;
+};
+
 [[vertex]] [[clip_control]] void geom_mesh(
     [[resource_table]] KernelGlobals &kg,
     [[resource_table]] const PipelineConstants &pipe,
@@ -28,11 +32,16 @@ struct GeomMeshVertIn {
     [[resource_table]] const draw::Model &models,
     [[resource_table]] const draw::Infos &infos,
     [[resource_table]] const draw::Resource &res_id,
+    [[resource_table, condition(use_instance_output)]] const GeomInstanceOutput &instance_output,
+    [[resource_table, condition(use_material_frame_buffer)]] const MaterialFrameBufferResources &matbuf,
+    [[resource_table, condition(use_material_frame_buffer)]] MaterialFrameBufferVertexResources &matbuf_vert,
     [[resource_table, condition(is_shadow_pipe)]] const GeomShadow &shadow,
     [[resource_table, condition(use_clip_plane)]] const ClipPlane &clip_srt,
     [[resource_table, condition(use_velocity)]] const GeometryVelocity &geo_vel,
     [[in]] const GeomMeshVertIn &vert_in,
     [[out]] VertOutCommon &interp,
+    [[out, condition(use_material_frame_buffer)]] VertOutMaterialFrameBuffer &matbuf_interp,
+    [[out, condition(use_instance_output)]] VertOutInstanceOutput &instance_interp,
     [[out, condition(is_shadow_pipe)]] VertOutShadow &shadow_iface,
     [[out, condition(is_shadow_pipe)]] VertOutShadowClipping &shadow_clip,
     [[out, condition(use_clip_plane)]] VertOutClipPlane &clip_interp,
@@ -81,8 +90,28 @@ struct GeomMeshVertIn {
 
   ShadingData sd = init_globals(pipe, uni, interp, view, true, float4(0));
   init_globals_mesh(interp, sd, float3(0.0f));
+  if (pipe.use_instance_output) [[static_branch]] {
+    instance_interp.index = inst_index - instance_output.instance_output_first;
+    sd.instance_output_index = instance_interp.index;
+  }
 
   attrib_load(MeshVertex{vert_in.pos, to_float3x3(obj.model_inverse), lP_orco});
+
+  if (pipe.use_material_frame_buffer) [[static_branch]] {
+    uint4 header = floatBitsToUint(matbuf.matbuf_read[0]);
+    uint4 bases = floatBitsToUint(matbuf.matbuf_read[1]);
+    if (vert_id >= 0 && uint(vert_id) < header.y) {
+      uint2 corner = floatBitsToUint(matbuf.matbuf_read[bases.z + uint(vert_id)].xy);
+      sd.matbuf_point_id = int(corner.x);
+      sd.matbuf_owner = corner.y != 0u;
+    }
+    sd.matbuf_evaluate = matbuf_vert.matbuf_evaluate != 0;
+    nodetree_frame_buffer_reads_vert(kg, sd);
+    matbuf_interp.read_count = sd.matbuf_read_count;
+    if (sd.matbuf_evaluate && sd.matbuf_owner) {
+      nodetree_frame_buffer_vert(kg, sd);
+    }
+  }
 
   interp.P += nodetree_displacement_vert(kg, sd);
 

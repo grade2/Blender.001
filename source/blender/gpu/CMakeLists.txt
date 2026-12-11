@@ -671,6 +671,7 @@ set(GLSL_SRC
   shaders/material/gpu_shader_material_ibl.bsl.hh
   shaders/material/gpu_shader_material_implicit_defaults.bsl.hh
   shaders/material/gpu_shader_material_instance_output.bsl.hh
+  shaders/material/gpu_shader_material_frame_buffer.bsl.hh
   shaders/material/gpu_shader_material_integer_math.bsl.hh
   shaders/material/gpu_shader_material_invert.bsl.hh
   shaders/material/gpu_shader_material_invert_rotation.bsl.hh

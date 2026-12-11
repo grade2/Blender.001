@@ -15,6 +15,9 @@ void attrib_load(MeshVertex /*domain*/) {}
 void attrib_load(PointCloudPoint /*domain*/) {}
 void attrib_load(CurvesPoint /*domain*/) {}
 
+void nodetree_frame_buffer_vert(KernelGlobals & /*kg*/, ShadingData & /*sd*/) {}
+void nodetree_frame_buffer_reads_vert(KernelGlobals & /*kg*/, ShadingData & /*sd*/) {}
+
 /* Material graph connected to the displacement output. */
 float3 nodetree_displacement_vert(KernelGlobals & /*kg*/, ShadingData & /*sd*/)
 {

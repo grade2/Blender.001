@@ -86,11 +86,13 @@ void register_shader_nodes()
   register_node_type_sh_point_info();
   register_node_type_sh_radial_tiling();
   register_node_type_sh_raycast();
+  register_node_type_sh_read_frame_buffer();
   register_node_type_sh_rgb();
   register_node_type_sh_rgbtobw();
   register_node_type_sh_script();
   register_node_type_sh_sepcolor();
   register_node_type_sh_sepxyz();
+  register_node_type_sh_set_frame_buffer();
   register_node_type_sh_shadertorgb();
   register_node_type_sh_shadow_raycast();
   register_node_type_sh_squeeze();
@@ -119,6 +121,10 @@ void register_shader_nodes()
   register_node_type_sh_vector_displacement();
   register_node_type_sh_vector_rotate();
   register_node_type_sh_vertex_color();
+  register_node_type_sh_vertex_field_statistics();
+  register_node_type_sh_vertex_field_neighborhood();
+  register_node_type_sh_vertex_info();
+  register_node_type_sh_vertex_neighbor();
   register_node_type_sh_volume_absorption();
   register_node_type_sh_volume_info();
   register_node_type_sh_volume_principled();

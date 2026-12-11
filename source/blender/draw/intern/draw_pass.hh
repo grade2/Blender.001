@@ -264,7 +264,8 @@ class PassBase {
             uint vertex_len = -1,
             uint vertex_first = -1,
             ResourceIDRange res_id = {},
-            uint custom_id = 0);
+            uint custom_id = 0,
+            const char *instance_start_uniform = nullptr);
 
   /**
    * Shorter version for the common case.
@@ -889,7 +890,8 @@ inline void PassBase<T>::draw(Batch *batch,
                               uint vertex_len,
                               uint vertex_first,
                               ResourceIDRange res_id,
-                              uint custom_id)
+                              uint custom_id,
+                              const char *instance_start_uniform)
 {
   if (instance_len == 0 || vertex_len == 0) {
     return;
@@ -905,7 +907,9 @@ inline void PassBase<T>::draw(Batch *batch,
                                  res_id,
                                  custom_id,
                                  GPU_PRIM_NONE,
-                                 0);
+                                 0,
+                                 instance_start_uniform ?
+                                     push_constant_offset(instance_start_uniform) : -1);
   is_empty_ = false;
 }
 
