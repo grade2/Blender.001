@@ -412,10 +412,11 @@ struct NodeTreeRelations {
 enum class ShaderNodeAncestorFlags {
   None = 0u,
   ShaderMaterialOutput = 1u << 0,
-  /** Any other output node socket (AOV, Volume, Displacement...). */
-  OtherOutput = 1u << 1,
-  ShaderToRGB = 1u << 2,
-  LightAccumulationColor = 1u << 3,
+  AOVOutput = 1u << 1,
+  /** Any other output node socket (Volume, Displacement...). */
+  OtherOutput = 1u << 2,
+  ShaderToRGB = 1u << 3,
+  LightAccumulationColor = 1u << 4,
 };
 ENUM_OPERATORS(ShaderNodeAncestorFlags);
 
@@ -1009,8 +1010,7 @@ class NodeTreeMainUpdater {
       for (const UString idname : {"ShaderNodeOutputMaterial"_ustr,
                                    "ShaderNodeOutputLight"_ustr,
                                    "ShaderNodeOutputWorld"_ustr,
-                                   "ShaderNodeOutputAOV"_ustr,
-                                   "ShaderNodeSetFrameBuffer"_ustr})
+                                   "ShaderNodeOutputAOV"_ustr})
       {
         const Span<const bNode *> nodes = ntree.nodes_by_type(idname);
         if (!nodes.is_empty()) {
@@ -1520,9 +1520,7 @@ class NodeTreeMainUpdater {
       if (ELEM(node->type_legacy,
                SH_NODE_OUTPUT_MATERIAL,
                SH_NODE_OUTPUT_WORLD,
-               SH_NODE_OUTPUT_LIGHT,
-               SH_NODE_OUTPUT_AOV,
-               SH_NODE_SET_FRAME_BUFFER))
+               SH_NODE_OUTPUT_LIGHT))
       {
         for (const bNodeSocket *socket : node->input_sockets()) {
           input_ancestors[socket->index_in_all_inputs()] =
@@ -1530,6 +1528,12 @@ class NodeTreeMainUpdater {
                socket->identifier_ustr() == "Surface"_ustr) ?
                   ShaderNodeAncestorFlags::ShaderMaterialOutput :
                   ShaderNodeAncestorFlags::OtherOutput;
+        }
+        continue;
+      }
+      if (node->type_legacy == SH_NODE_OUTPUT_AOV) {
+        for (const bNodeSocket *socket : node->input_sockets()) {
+          input_ancestors[socket->index_in_all_inputs()] = ShaderNodeAncestorFlags::AOVOutput;
         }
         continue;
       }
@@ -1546,9 +1550,12 @@ class NodeTreeMainUpdater {
       if (node->type_legacy == SH_NODE_SHADERTORGB) {
         node_flags |= ShaderNodeAncestorFlags::ShaderToRGB;
       }
-      else if (node->type_legacy == SH_NODE_LIGHT_ACCUMULATION) {
+      else if (ELEM(node->type_legacy,
+                    SH_NODE_LIGHT_ACCUMULATION,
+                    SH_NODE_LIGHT_ITER_INTERNAL_OUTPUT))
+      {
         /* Reset. We only care about what a lighting node reaches before passing through
-         * LightAccumulation. */
+         * LightAccumulation/LightIter. */
         node_flags = ShaderNodeAncestorFlags::None;
       }
 
@@ -1592,9 +1599,6 @@ class NodeTreeMainUpdater {
   static const char *shader_tree_link_error(bNodeLink &link,
                                             const Span<ShaderNodeAncestorFlags> input_ancestors)
   {
-    if (link.tonode->type_legacy == SH_NODE_INSTANCE_OUTPUT_INPUT) {
-      return TIP_("Instance Count cannot be linked");
-    }
     const bNode &from_node = *link.fromnode;
     if (!is_lighting_node(from_node)) {
       return nullptr;
@@ -1840,19 +1844,6 @@ class NodeTreeMainUpdater {
       for (const bNodeSocket *socket : node->input_sockets()) {
         if (!STREQ(socket->idname, "NodeSocketVirtual")) {
           sockets.append(socket);
-        }
-      }
-    }
-    if (tree.type == NTREE_SHADER) {
-      if (const bNodeTreeZones *zones = tree.zones()) {
-        for (const bNodeTreeZone *zone : zones->root_zones) {
-          const bNode *input = zone->input_node();
-          const bNode *output = zone->output_node();
-          if (input && output && output->type_legacy == SH_NODE_INSTANCE_OUTPUT_OUTPUT) {
-            /* Instance draws consume Count even when neither output of the input node is linked. */
-            sockets.extend(input->input_sockets());
-            sockets.extend(output->input_sockets());
-          }
         }
       }
     }

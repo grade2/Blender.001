@@ -7,10 +7,10 @@
  */
 #pragma once
 
+#include "draw_transparency_lib.bsl.hh"
 #include "eevee_nodetree_frag_lib.bsl.hh"
 #include "eevee_sampling_lib.bsl.hh"
 #include "eevee_surf_common.bsl.hh"
-#include "eevee_transparency.bsl.hh"
 #include "eevee_utility_tx.bsl.hh"
 #include "eevee_velocity.bsl.hh"
 
@@ -50,7 +50,7 @@ void surf_depth([[resource_table]] KernelGlobals &kg,
                 [[resource_table]] PipelineConstants &pipe,
                 [[resource_table]] const Uniform &uni,
                 [[resource_table]] const Sampling &sampling,
-                [[resource_table]] const UtilityTexture &util_tx,
+                [[resource_table]] const UtilityTexture & /*util_tx*/,
                 [[resource_table]] const draw::View &views,
                 [[resource_table]] [[condition(use_velocity)]] const GeometryVelocity &geo_vel,
                 [[frag_coord]] const float4 frag_co,
@@ -89,28 +89,12 @@ void surf_depth([[resource_table]] KernelGlobals &kg,
       sd.transmittance = gsplat_amend_transmittance(gsplat_interp, sd.transmittance);
     }
 
-    float noise_offset = sampling.rng_1D_get(SAMPLING_TRANSPARENCY);
-
-    float threshold;
-    int noise_mode = uni.pipeline_buf.transparency_noise;
-    if (uni.pipeline_buf.ray_type == RAY_TYPE_CAMERA &&
-        (noise_mode == TRANSPARENCY_NOISE_BLUE_NOISE || noise_mode == TRANSPARENCY_NOISE_STBN))
-    {
-      threshold = hashed_transparency::blue_noise_threshold(util_tx,
-                                                            int2(frag_co.xy),
-                                                            sd.P,
-                                                            sd.Ng,
-                                                            sd.resource_id_raw,
-                                                            noise_mode,
-                                                            uni.pipeline_buf.transparency_noise_phase);
-    }
-    else {
-      threshold = hashed_transparency::alpha_threshold(
-          uni.pipeline_buf.alpha_hash_scale, noise_offset, sd.P);
-    }
-
-    float transparency = average(sd.transmittance);
-    if (transparency > threshold) {
+    /* Hashed alpha test. Transparency is 1 - alpha, so `(1 - alpha) > alpha_threshold`. */
+    const float alpha_hash_offset = sampling.rng_1D_get(SAMPLING_TRANSPARENCY);
+    const float alpha_threshold = draw::transparency::hashed_alpha_threshold(
+        uni.pipeline_buf.alpha_hash_scale, alpha_hash_offset, sd.P);
+    const float transparency = average(sd.transmittance);
+    if (transparency > alpha_threshold) {
       gpu_discard_fragment();
       return;
     }

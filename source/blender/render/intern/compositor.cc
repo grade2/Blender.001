@@ -9,6 +9,7 @@
 #include <cstring>
 #include <string>
 
+#include "BLI_implicit_sharing_ptr.hh"
 #include "BLI_listbase.hh"
 #include "BLI_math_matrix.hh"
 #include "BLI_math_vector_types.hh"
@@ -42,12 +43,13 @@
 #include "COM_context.hh"
 #include "COM_conversion_operation.hh"
 #include "COM_domain.hh"
-#include "COM_frame_buffer_store.hh"
+#include "COM_meta_data.hh"
 #include "COM_node_group_operation.hh"
 #include "COM_realize_on_domain_operation.hh"
 #include "COM_render_context.hh"
 #include "COM_result.hh"
 #include "COM_scene_compositor_effects_operation.hh"
+#include "COM_utilities_gpu.hh"
 
 #include "NOD_dependencies.hh"
 #include "NOD_eval_log.hh"
@@ -66,49 +68,6 @@
 namespace blender {
 
 namespace render {
-
-class ScopedCompositorGPUContext {
-  GHOST_IContext *render_context_ = nullptr;
-  bool enabled_;
-
- public:
-  ScopedCompositorGPUContext(Render &render, bool enable) : enabled_(enable)
-  {
-    if (!enabled_) {
-      return;
-    }
-    if (!BLI_thread_is_main()) {
-      render_context_ = RE_system_gpu_context_get(&render);
-    }
-    if (!render_context_) {
-      DRW_gpu_context_enable();
-      return;
-    }
-    WM_system_gpu_context_activate(render_context_);
-    void *blender_context = RE_blender_gpu_context_ensure(&render);
-    GPU_render_begin();
-    GPU_context_active_set(static_cast<GPUContext *>(blender_context));
-  }
-
-  ~ScopedCompositorGPUContext()
-  {
-    if (!enabled_) {
-      return;
-    }
-    if (!render_context_) {
-      DRW_gpu_context_disable();
-      return;
-    }
-    GPU_context_active_set(nullptr);
-    GPU_render_end();
-    WM_system_gpu_context_release(render_context_);
-  }
-
-  bool is_active() const
-  {
-    return enabled_ && (render_context_ || DRW_gpu_context_is_enabled());
-  }
-};
 
 class Context : public compositor::Context {
  private:
@@ -163,11 +122,6 @@ class Context : public compositor::Context {
   void set_gpu_supported(const bool supported)
   {
     gpu_supported_ = supported;
-  }
-
-  compositor::FrameBufferStore *frame_buffer_store() const override
-  {
-    return input_data_.frame_buffer_store;
   }
 
   bool use_gpu() const override
@@ -265,20 +219,11 @@ class Context : public compositor::Context {
         image_buffer->assign_float_data(output_buffer);
       }
       else {
-        if (result.sharing_info()) {
-          image_buffer->float_buffer = ImBufFloatBuffer{
-              .data = static_cast<const float *>(result.cpu_data().data()),
-              .sharing_info = result.sharing_info(),
-              .colorspace = nullptr};
-        }
-        else {
-          float *data = MEM_new_array_uninitialized<float>(
-              4 * size_t(render_result->rectx) * size_t(render_result->recty), __func__);
-          image_buffer->assign_float_data(data);
-          std::memcpy(image_buffer->float_data_for_write(),
-                      result.cpu_data().data(),
-                      render_result->rectx * render_result->recty * 4 * sizeof(float));
-        }
+        image_buffer->float_buffer = ImBufFloatBuffer{
+            .data = static_cast<const float *>(result.cpu_data().data()),
+            .sharing_info = result.sharing_info(),
+            .colorspace = nullptr,
+        };
       }
 
       /* Compositor output is scene linear, previous pixels were replaced. */
@@ -410,18 +355,13 @@ class Context : public compositor::Context {
         IMB_alloc_float_pixels(image_buffer, 4, false);
         IMB_rectfill(image_buffer, viewer_result.get_single_value<compositor::Color>());
       }
-      else if (viewer_result.sharing_info()) {
+      else {
         image_buffer->channels = 4;
         image_buffer->float_buffer = ImBufFloatBuffer{
             .data = static_cast<const float *>(viewer_result.cpu_data().data()),
             .sharing_info = viewer_result.sharing_info(),
-            .colorspace = nullptr};
-      }
-      else if (viewer_result.cpu_data().data() != image_buffer->float_data()) {
-        IMB_alloc_float_pixels(image_buffer, 4, false);
-        std::memcpy(image_buffer->float_data_for_write(),
-                    viewer_result.cpu_data().data(),
-                    size.x * size.y * 4 * sizeof(float));
+            .colorspace = nullptr,
+        };
       }
     }
 
@@ -436,7 +376,7 @@ class Context : public compositor::Context {
       image_buffer->flags &= ~ImBufFlags::HasDisplayWindow;
     }
 
-    if (viewer_result.meta_data.is_non_color_data) {
+    if (viewer_result.meta_data().is_non_color_data) {
       image->flag &= ~IMA_VIEW_AS_RENDER;
       image_buffer->float_buffer.colorspace = IMB_colormanagement_space_get_named(
           IMB_colormanagement_role_colorspace_name_get(COLOR_ROLE_DATA));
@@ -612,7 +552,9 @@ class Context : public compositor::Context {
           GPUTextureCreateFlags::HighBitDepth | GPUTextureCreateFlags::Premultiplied);
       render->result_has_gpu_texture_caches = true;
       pass_data.set_precision(compositor::Result::precision(GPU_texture_format(pass_texture)));
-      pass_data.share_data(pass_texture);
+      const auto *texture_reference = new ImplicitSharedValue<compositor::GPUTextureReference>(
+          pass_texture);
+      pass_data.share_data(pass_texture, ImplicitSharingPtr<>(texture_reference));
       cached_gpu_passes_.append(pass_texture);
     }
     else {
@@ -649,11 +591,11 @@ class Context : public compositor::Context {
 
     struct StampCallbackData {
       std::string cryptomatte_layer_name;
-      compositor::MetaData *meta_data;
+      compositor::Result *pass;
     };
 
     /* Go over the stamp data and add any Cryptomatte related meta data. */
-    StampCallbackData callback_data = {cryptomatte_layer_name, &pass.meta_data};
+    StampCallbackData callback_data = {cryptomatte_layer_name, &pass};
     BKE_stamp_info_callback(
         &callback_data,
         render_result->stamp_data,
@@ -663,24 +605,24 @@ class Context : public compositor::Context {
           const std::string manifest_key = bke::cryptomatte::BKE_cryptomatte_meta_data_key(
               data->cryptomatte_layer_name, "manifest");
           if (key == manifest_key) {
-            data->meta_data->cryptomatte.manifest = value.data();
+            data->pass->meta_data_for_write().cryptomatte.manifest = value.data();
           }
 
           const std::string hash_key = bke::cryptomatte::BKE_cryptomatte_meta_data_key(
               data->cryptomatte_layer_name, "hash");
           if (key == hash_key) {
-            data->meta_data->cryptomatte.hash = value.data();
+            data->pass->meta_data_for_write().cryptomatte.hash = value.data();
           }
 
           const std::string conversion_key = bke::cryptomatte::BKE_cryptomatte_meta_data_key(
               data->cryptomatte_layer_name, "conversion");
           if (key == conversion_key) {
-            data->meta_data->cryptomatte.conversion = value.data();
+            data->pass->meta_data_for_write().cryptomatte.conversion = value.data();
           }
         },
         false);
 
-    if (pass.meta_data.is_cryptomatte_layer()) {
+    if (pass.meta_data().is_cryptomatte_layer()) {
       pass.domain().realization_options.interpolation = compositor::Interpolation::Nearest;
     }
 
@@ -747,7 +689,7 @@ class Context : public compositor::Context {
 
     Image *image = BKE_image_ensure_viewer(G.main, IMA_TYPE_COMPOSITE, "Viewer Node");
 
-    ImageUser image_user = {nullptr};
+    ImageUser image_user = {};
     image_user.view = view_identifier;
 
     if (BKE_scene_multiview_is_render_view_first(&input_data_.render_data,
@@ -803,7 +745,7 @@ class Context : public compositor::Context {
 
   void evaluate()
   {
-    if (!this->frame_buffer_store() && this->write_frame_cache()) {
+    if (this->write_frame_cache()) {
       return;
     }
 
@@ -908,13 +850,27 @@ class Compositor {
     bke::ComputeContextCache compute_context_cache;
     Context context(cache_manager_, compute_context_cache, input_data);
 
-    const bool requested_gpu = context.use_gpu();
-    const ScopedCompositorGPUContext gpu_context(render_, requested_gpu);
-    context.set_gpu_supported(gpu_context.is_active());
+    if (context.use_gpu()) {
+      /* For main thread rendering in background mode, blocking rendering, or when we do not have a
+       * render system GPU context, use the DRW context directly, while for threaded rendering when
+       * we have a render system GPU context, use the render's system GPU context to avoid blocking
+       * with the global DST. */
+      GHOST_IContext *re_system_gpu_context = RE_system_gpu_context_get(&render_);
+      if (BLI_thread_is_main() || re_system_gpu_context == nullptr) {
+        DRW_gpu_context_enable();
+        context.set_gpu_supported(DRW_gpu_context_is_enabled());
+      }
+      else if (re_system_gpu_context) {
+        WM_system_gpu_context_activate(re_system_gpu_context);
 
-    if (input_data.frame_buffer_store && (!requested_gpu || gpu_context.is_active())) {
-      input_data.frame_buffer_store->begin_view(
-          context, input_data.frame_buffer_identity, input_data.frame_buffer_durable_identity);
+        void *re_blender_gpu_context = RE_blender_gpu_context_ensure(&render_);
+
+        GPU_render_begin();
+        GPU_context_active_set(static_cast<GPUContext *>(re_blender_gpu_context));
+      }
+      else {
+        context.set_gpu_supported(false);
+      }
     }
 
     {
@@ -934,6 +890,17 @@ class Compositor {
 
     if (context.use_gpu()) {
       gpu::TexturePool::get().reset();
+
+      GHOST_IContext *re_system_gpu_context = RE_system_gpu_context_get(&render_);
+      if (BLI_thread_is_main() || re_system_gpu_context == nullptr) {
+        DRW_gpu_context_disable();
+      }
+      else {
+        GPU_context_active_set(nullptr);
+        GPU_render_end();
+        GHOST_IContext *re_system_gpu_context = RE_system_gpu_context_get(&render_);
+        WM_system_gpu_context_release(re_system_gpu_context);
+      }
     }
   }
 
@@ -984,25 +951,6 @@ void Render::compositor_free()
 void RE_compositor_execute(const render::CompositorInputData input_data)
 {
   input_data.render.compositor_execute(input_data);
-}
-
-bool RE_compositor_finish_frame(Render &render, compositor::FrameBufferStore &store, bool commit)
-{
-  const render::ScopedCompositorGPUContext gpu_context(render,
-                                                        GPU_backend_get_type() != GPU_BACKEND_NONE);
-  if (commit && !store.failed()) {
-    store.commit_frame();
-    return true;
-  }
-  store.discard_frame();
-  return false;
-}
-
-void RE_compositor_clear_frame_history(Render &render, compositor::FrameBufferStore &store)
-{
-  const render::ScopedCompositorGPUContext gpu_context(render,
-                                                        GPU_backend_get_type() != GPU_BACKEND_NONE);
-  store.clear();
 }
 
 void RE_compositor_free(Render &render)

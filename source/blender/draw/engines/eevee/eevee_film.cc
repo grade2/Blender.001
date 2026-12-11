@@ -1251,7 +1251,10 @@ void Film::display()
 
 void Film::cryptomatte_sort()
 {
+  /* Critical section. Potential gpu::Shader concurrent usage. */
+  DRW_submission_start();
   DRW_manager_get()->submit(cryptomatte_post_ps_);
+  DRW_submission_end();
 }
 
 float *Film::read_pass(eViewLayerEEVEEPassType pass_type, int layer_offset)
@@ -1338,7 +1341,11 @@ static eShaderType get_aov_write_pass_shader_type(const ViewLayerAOV *aov)
 
 void Film::write_viewport_compositor_passes()
 {
+  /* Takes the submission lock itself, so must be called outside the critical section below. */
   this->cryptomatte_sort();
+
+  /* Critical section. Potential gpu::Shader concurrent usage. */
+  DRW_submission_start();
 
   /* Write standard passes. */
   for (const int i : IndexRange(EEVEE_RENDER_PASS_MAX_BIT + 1)) {
@@ -1401,6 +1408,7 @@ void Film::write_viewport_compositor_passes()
     write_pass_ps.dispatch(math::divide_ceil(this->display_extent, int2(FILM_GROUP_SIZE)));
     inst_.manager->submit(write_pass_ps);
   }
+  DRW_submission_end();
 }
 
 /** \} */
