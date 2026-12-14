@@ -31,6 +31,7 @@ set(SRC
   intern/pipeline.cc
   intern/render_result.cc
   intern/render_types.cc
+  intern/eevee_material_frame_buffer.cc
   intern/texture_image.cc
   intern/texture_margin.cc
   intern/texture_procedural.cc

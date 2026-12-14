@@ -3,14 +3,17 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "BLI_bounds.hh"
+#include "BLI_hash.hh"
 #include "BLI_implicit_sharing_ptr.hh"
 #include "BLI_listbase.hh"
+#include "BLI_math_matrix_c.hh"
 #include "BLI_math_vector_types.hh"
 #include "BLI_string_ref.hh"
 #include "BLI_utildefines.hh"
 
 #include "DNA_layer_types.h"
 #include "DNA_node_types.h"
+#include "DNA_object_types.h"
 #include "DNA_scene_types.h"
 #include "DNA_vec_types.h"
 #include "DNA_view3d_types.h"
@@ -30,12 +33,14 @@
 
 #include "COM_context.hh"
 #include "COM_domain.hh"
+#include "COM_frame_buffer_store.hh"
 #include "COM_node_group_operation.hh"
 #include "COM_realize_on_domain_operation.hh"
 #include "COM_result.hh"
 #include "COM_scene_compositor_effects_operation.hh"
 #include "COM_utilities.hh"
 #include "COM_utilities_gpu.hh"
+#include "COM_viewport_camera.hh"
 
 #include "NOD_eval_log.hh"
 
@@ -43,6 +48,7 @@
 #include "GPU_state.hh"
 #include "GPU_texture.hh"
 
+#include "draw_view.hh"
 #include "draw_view_data.hh"
 
 #include "compositor_engine.h" /* Own include. */
@@ -53,6 +59,9 @@ class Context : public compositor::Context {
  private:
   const Main *main_;
   const Scene *scene_;
+  compositor::FrameBufferStore *frame_buffer_store_;
+  Object *active_camera_ = nullptr;
+  compositor::ViewportCamera viewport_camera_;
   /* The compute context of the active viewer if one exists. */
   const ComputeContext *active_compute_context_;
 
@@ -60,13 +69,44 @@ class Context : public compositor::Context {
   Context(compositor::StaticCacheManager &cache_manager,
           bke::ComputeContextCache &compute_context_cache,
           const Main *main,
-          const Scene *scene)
+          const Scene *scene,
+          compositor::FrameBufferStore *frame_buffer_store)
       : compositor::Context(cache_manager, compute_context_cache),
         main_(main),
         scene_(scene),
+        frame_buffer_store_(frame_buffer_store),
         active_compute_context_(
             bke::compositor::compute_viewer_compute_context(*scene, compute_context_cache))
   {
+    const DRWContext &draw_ctx = *DRW_context_get();
+    if (draw_ctx.rv3d->persp == RV3D_CAMOB && draw_ctx.v3d->camera &&
+        draw_ctx.v3d->camera->type == OB_CAMERA)
+    {
+      active_camera_ = DEG_get_evaluated(draw_ctx.depsgraph, draw_ctx.v3d->camera);
+      return;
+    }
+
+    auto &params = viewport_camera_.parameters;
+    BKE_camera_params_init(&params);
+    BKE_camera_params_from_view3d(&params, draw_ctx.depsgraph, draw_ctx.v3d, draw_ctx.rv3d);
+    const View &view = View::default_get();
+    copy_m4_m4(params.winmat, view.winmat().ptr());
+    viewport_camera_.view_to_world = view.viewinv();
+    viewport_camera_.extent = float2(draw_ctx.viewport_size_get());
+    active_camera_ = compositor::ViewportCamera::socket_object();
+  }
+
+  Object *get_active_camera() const override
+  {
+    return active_camera_;
+  }
+
+  const compositor::ViewportCamera *get_viewport_camera() const override
+  {
+    if (active_camera_ == compositor::ViewportCamera::socket_object()) {
+      return &viewport_camera_;
+    }
+    return nullptr;
   }
 
   const Main &get_main() const override
@@ -77,6 +117,11 @@ class Context : public compositor::Context {
   const Scene &get_scene() const override
   {
     return *scene_;
+  }
+
+  compositor::FrameBufferStore *frame_buffer_store() const override
+  {
+    return frame_buffer_store_;
   }
 
   bool use_gpu() const override
@@ -399,6 +444,7 @@ class Context : public compositor::Context {
 class Instance : public DrawEngine {
  private:
   compositor::StaticCacheManager cache_manager_;
+  compositor::FrameBufferStore frame_buffer_store_;
 
  public:
   StringRefNull name_get() final
@@ -419,11 +465,17 @@ class Instance : public DrawEngine {
           std::make_unique<nodes::eval_log::NodesEvalLog>();
     }
 
+    const DRWContext &draw_context = *DRW_context_get();
+    compositor::FrameBufferStore *store =
+        !draw_context.is_viewport_image_render() && draw_context.scene->r.subframe == 0.0f ?
+            &frame_buffer_store_ :
+            nullptr;
     bke::ComputeContextCache compute_context_cache;
     Context context(cache_manager_,
                     compute_context_cache,
-                    DEG_get_bmain(DRW_context_get()->depsgraph),
-                    DRW_context_get()->scene);
+                    DEG_get_bmain(draw_context.depsgraph),
+                    draw_context.scene,
+                    store);
     if (context.get_camera_region().is_empty()) {
       return;
     }
@@ -439,7 +491,25 @@ class Instance : public DrawEngine {
     }
 #endif
 
+    if (store) {
+      const Scene *scene = DEG_get_original(draw_context.scene);
+      const Object *camera = draw_context.rv3d->persp == RV3D_CAMOB ? draw_context.v3d->camera :
+                                                                    nullptr;
+      const uint64_t identity = get_default_hash(scene->id.session_uid,
+                                                 StringRef(draw_context.view_layer->name),
+                                                 camera ? camera->id.session_uid : 0u);
+      store->begin_frame(context.get_frame_number());
+      store->begin_view(context, identity);
+    }
     context.evaluate();
+    if (store) {
+      if (store->failed() || context.is_canceled()) {
+        store->discard_frame();
+      }
+      else {
+        store->commit_frame();
+      }
+    }
     context.cache_manager().reset();
 
 #if defined(__APPLE__)

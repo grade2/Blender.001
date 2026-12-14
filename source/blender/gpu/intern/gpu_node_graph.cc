@@ -33,6 +33,7 @@
 
 #include "gpu_material_library.hh"
 #include "gpu_node_graph.hh"
+#include "gpu_vertex_field_graph.hh"
 
 namespace blender {
 
@@ -1267,14 +1268,15 @@ void gpu_node_graph_prune_unused(GPUNodeGraph *graph)
 
   int read_id = 0;
   for (GPUNode &node : graph->nodes) {
-    if (node.tag != GPU_NODE_TAG_NONE &&
-        ELEM(StringRef(node.name), "node_material_buffer_read", "node_material_buffer_read_vector"))
-    {
+    const int count = vertex_field::varying_count(node);
+    if (node.tag != GPU_NODE_TAG_NONE && count > 0) {
       GPUInput *input = node.inputs.first();
-      for (int i = 0; i < 4; i++) {
+      const int id_offset = vertex_field::is_read(node) ? 4 : 1;
+      for (int i = 0; i < id_offset; i++) {
         input = input->next;
       }
-      input->constant_data = read_id++;
+      input->constant_data = read_id;
+      read_id += count;
       gpu_nodes_tag(graph, node.outputs.first()->link, GPU_NODE_TAG_FRAME_BUFFER_READ);
     }
   }

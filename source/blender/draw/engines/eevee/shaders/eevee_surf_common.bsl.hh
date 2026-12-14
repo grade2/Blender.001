@@ -24,6 +24,7 @@ struct VertOutCommon {
 };
 
 struct VertOutInstanceOutput {
+  [[smooth]] float3 source_position;
   [[flat]] int index;
 };
 

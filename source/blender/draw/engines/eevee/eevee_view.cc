@@ -126,38 +126,67 @@ void ShadingView::render()
                      GPU_ATTACHMENT_TEXTURE_LAYER(gbuf.closure_tx.layer_view(0), 0),
                      GPU_ATTACHMENT_TEXTURE_LAYER(gbuf.closure_tx.layer_view(1), 0));
 
-  /* If camera has any motion, compute motion vector in the film pass. Otherwise, we avoid float
-   * precision issue by setting the motion of all static geometry to 0. */
-  /* TODO: Clear using GPU_framebuffer. */
-  float4 clear_velocity = float4(inst_.velocity.camera_has_motion() ? VELOCITY_INVALID : 0.0f);
-  GPU_texture_clear(rbufs.vector_tx, GPU_DATA_FLOAT, &clear_velocity);
-  if (with_raycast) {
-    rbufs.object_id_tx.clear(uint4(0));
-    rbufs.prepass_normal_tx.clear(float4(0.0f));
-  }
+  auto clear_deferred_targets = [&]() {
+    /* If camera has any motion, compute motion vector in the film pass. Otherwise, we avoid float
+     * precision issue by setting the motion of all static geometry to 0. */
+    /* TODO: Clear using GPU_framebuffer. */
+    float4 clear_velocity = float4(inst_.velocity.camera_has_motion() ? VELOCITY_INVALID : 0.0f);
+    GPU_texture_clear(rbufs.vector_tx, GPU_DATA_FLOAT, &clear_velocity);
+    if (with_raycast) {
+      rbufs.object_id_tx.clear(uint4(0));
+      rbufs.prepass_normal_tx.clear(float4(0.0f));
+    }
 
-  GPU_framebuffer_bind(combined_fb_);
-  /* Alpha stores transmittance. So start at 1. */
-  GPU_framebuffer_clear_color_depth(
-      combined_fb_, {0.0, 0.0, 0.0, 1.0}, inst_.film.depth.clear_value);
-  inst_.pipelines.background.clear(render_view_);
+    GPU_framebuffer_bind(combined_fb_);
+    /* Alpha stores transmittance. So start at 1. */
+    GPU_framebuffer_clear_color_depth(
+        combined_fb_, {0.0, 0.0, 0.0, 1.0}, inst_.film.depth.clear_value);
+    inst_.pipelines.background.clear(render_view_);
 
+
+    inst_.hiz_buffer.set_source(&inst_.render_buffers.depth_tx);
+
+  };
+  auto render_deferred = [&]() {
+    inst_.pipelines.deferred.render(main_view_,
+                                    render_view_,
+                                    prepass_fb_,
+                                    prepass_hide_from_raycast_fb_,
+                                    combined_fb_,
+                                    gbuffer_fb_,
+                                    extent_,
+                                    rt_buffer_opaque_,
+                                    rt_buffer_refract_);
+  };
+
+  clear_deferred_targets();
   /* TODO(fclem): Move it after the first prepass (and hiz update) once pipeline is stabilized. */
   inst_.lights.set_view(render_view_, extent_);
-
-  inst_.hiz_buffer.set_source(&inst_.render_buffers.depth_tx);
-
   inst_.volume.draw_prepass(main_view_);
 
-  inst_.pipelines.deferred.render(main_view_,
-                                  render_view_,
-                                  prepass_fb_,
-                                  prepass_hide_from_raycast_fb_,
-                                  combined_fb_,
-                                  gbuffer_fb_,
-                                  extent_,
-                                  rt_buffer_opaque_,
-                                  rt_buffer_refract_);
+  /* Publish current fields before both the SSR warmup and the first visible draw. */
+  if (!inst_.camera.is_panoramic()) {
+    inst_.material_frame_buffer.evaluate(inst_, render_view_, true);
+  }
+
+  if (inst_.is_image_render && !inst_.is_viewport() && inst_.sampling.sample_index() == 1 &&
+      inst_.scene->eevee.ray_tracing_method == RAYTRACE_EEVEE_METHOD_SCREEN &&
+      inst_.pipelines.deferred.uses_screen_reflection())
+  {
+    /* A new render instance has no color feedback for screen-space reflection. Seed it using
+     * the current view and sample before rendering the first film sample. */
+    GPU_debug_group_begin("SSR Feedback Warmup");
+    render_deferred();
+    clear_deferred_targets();
+    /* Keep the color feedback, but do not blend the warmup's traced radiance into the result. */
+    for (RayTraceBuffer *buffer : {&rt_buffer_opaque_, &rt_buffer_refract_}) {
+      for (auto &closure : buffer->closures) {
+        closure.valid_history = false;
+      }
+    }
+    GPU_debug_group_end();
+  }
+  render_deferred();
 
   inst_.pipelines.background.render(render_view_, combined_fb_);
 
@@ -166,7 +195,7 @@ void ShadingView::render()
   if (!inst_.camera.is_panoramic() &&
       (inst_.is_viewport() || inst_.sampling.sample_index() == 1))
   {
-    inst_.material_frame_buffer.evaluate(inst_, render_view_);
+    inst_.material_frame_buffer.evaluate(inst_, render_view_, false);
   }
   inst_.gbuffer.release();
 

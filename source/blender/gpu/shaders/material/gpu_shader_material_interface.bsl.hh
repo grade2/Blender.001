@@ -163,7 +163,7 @@ float4 material_buffer_statistics_impl(KernelGlobals & /*kg*/, int /*slot*/)
   return float4(0.0f);
 }
 float4 material_buffer_neighborhood_impl(KernelGlobals & /*kg*/, ShadingData & /*sd*/,
-                                         int /*slot*/, int &count)
+                                         int /*slot*/, int /*read_id*/, int &count)
 {
   count = 0;
   return float4(0.0f);

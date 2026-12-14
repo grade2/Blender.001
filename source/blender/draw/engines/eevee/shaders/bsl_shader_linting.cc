@@ -128,6 +128,7 @@
 #include "eevee_uniform.bsl.hh"                      /* IWYU pragma: export */
 #include "eevee_utility_tx.bsl.hh"                   /* IWYU pragma: export */
 #include "eevee_velocity.bsl.hh"                     /* IWYU pragma: export */
+#include "eevee_vertex_field.bsl.hh"                 /* IWYU pragma: export */
 #include "eevee_volume.bsl.hh"                       /* IWYU pragma: export */
 #include "eevee_volume_lib.bsl.hh"                   /* IWYU pragma: export */
 // #include "eevee_test_fast_gi.bsl.hh"                 /* IWYU pragma: export */

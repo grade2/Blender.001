@@ -34,12 +34,16 @@ struct PipelineConstants {
   [[compilation_constant]] bool is_capture_pipe;
   [[compilation_constant]] bool is_occupancy_pipe;
   [[compilation_constant]] bool use_forward_lighting;
+  [[compilation_constant]] bool use_previous_layer;
   [[compilation_constant]] bool use_ibl;
   [[compilation_constant]] bool use_probe_resources;
   [[compilation_constant]] bool use_multi_viewport;
   [[compilation_constant]] bool use_barycentric;
   [[compilation_constant]] bool use_instance_output;
+  [[compilation_constant]] bool use_instance_smooth;
+  [[compilation_constant]] bool use_instance_state;
   [[compilation_constant]] bool use_material_frame_buffer;
+  [[compilation_constant]] bool use_material_frame_writer;
   [[compilation_constant]] int closure_bin_count;
   /* Same closure_bin_count but clamped to a minimum of 1. */
   [[compilation_constant]] int closure_bin_len;

@@ -114,6 +114,7 @@ class Film {
   float4x4 rr_world_to_view_;
   float4x4 rr_view_to_clip_;
   bool rr_enabled_ = false;
+  bool dlss_accumulate_color_ = false;
   float2 dlss_final_jitter_ = float2(0.0f);
   float dlss_sample_weight_ = 1.0f;
   bool dlss_reset_ = false;

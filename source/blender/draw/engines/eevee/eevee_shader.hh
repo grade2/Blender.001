@@ -166,6 +166,7 @@ enum eShaderType {
   TRANSPARENCY_RESOLVE,
 
   VERTEX_COPY,
+  VERTEX_FIELD_PUBLISH,
 
   VOLUME_INTEGRATION,
   VOLUME_OCCUPANCY_CONVERT,
@@ -289,7 +290,7 @@ class ShaderModule {
                                    eMaterialGeometry geometry_type,
                                    bool deferred_compilation,
                                    blender::Material *default_mat);
-  GPUMaterial *instance_output_shader_get(blender::Material *blender_mat, int output_node_id);
+  GPUMaterial *instance_output_shader_get(blender::Material *blender_mat, int output_node_id, bool smooth);
   GPUMaterial *world_shader_get(blender::World *blender_world,
                                 bNodeTree *nodetree,
                                 eMaterialPipeline pipeline_type,

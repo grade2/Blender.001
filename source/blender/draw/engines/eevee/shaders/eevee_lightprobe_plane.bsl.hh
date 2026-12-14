@@ -9,12 +9,12 @@
 
 namespace eevee::lightprobe::plane {
 
-float3 parallax(PlanarProbeData planar, float3 P, float3 N, float3 V)
+float3 parallax(PlanarProbeData planar, float3 P, float3 direction)
 {
   /* Compute distorted reflection vector based on the distance to the reflected object.
    * In other words find intersection between reflection vector and the sphere center
    * around point_on_plane. */
-  float3 proj_ref = reflect(-V, N) * planar.parallax_distance;
+  float3 proj_ref = direction * planar.parallax_distance;
   /* Then reflect around the planar probe normal plane to get the final position on screen. */
   return P + reflect(proj_ref, planar.normal);
 }

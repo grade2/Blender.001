@@ -23,6 +23,51 @@ struct GeomInstanceOutput {
   [[push_constant]] int instance_output_first;
 };
 
+struct SmoothInstance {
+  [[storage(13, read_write)]] float4 (&instance_fans)[];
+  [[push_constant]] int2 fan_config;
+};
+
+/* One ordered pair of edges per face corner. The linked list stops at sharp boundaries. */
+float3 instance_fan_normal(SmoothInstance &srt, int base, int head)
+{
+  float3 sum = float3(0.0f);
+  for (int c = head; c >= 0;) {
+    int4 fan = floatBitsToInt(srt.instance_fans[c]);
+    float3 p = srt.instance_fans[base + c].xyz;
+    float3 a = srt.instance_fans[base + fan.y].xyz - p;
+    float3 b = srt.instance_fans[base + fan.z].xyz - p;
+    float3 n = cross(a, b);
+    float area = length(n);
+    if (area > 0.0f) {
+      sum += (n / area) * atan(area, dot(a, b));
+    }
+    c = fan.w;
+  }
+  return safe_normalize(sum) * float(srt.fan_config.y);
+}
+
+float3 instance_smooth_normal(SmoothInstance &srt, int corner, int base, float3 original)
+{
+  int head = floatBitsToInt(srt.instance_fans[corner].x);
+  if (head < 0) {
+    /* Flat face in a mixed mesh. Select the geometric normal in the fragment stage. */
+    return float3(0.0f);
+  }
+  float3 src = instance_fan_normal(srt, srt.fan_config.x, head);
+  float3 dst = instance_fan_normal(srt, base, head);
+  if (dot(dst, dst) == 0.0f) {
+    return original;
+  }
+  float denom = 1.0f + dot(src, dst);
+  if (denom < 1e-5f || dot(src, src) == 0.0f) {
+    return dst;
+  }
+  float3 axis = cross(src, dst);
+  float3 delta = cross(axis, original);
+  return safe_normalize(original + delta + cross(axis, delta) / denom);
+}
+
 [[vertex]] [[clip_control]] void geom_mesh(
     [[resource_table]] KernelGlobals &kg,
     [[resource_table]] const PipelineConstants &pipe,
@@ -33,8 +78,9 @@ struct GeomInstanceOutput {
     [[resource_table]] const draw::Infos &infos,
     [[resource_table]] const draw::Resource &res_id,
     [[resource_table, condition(use_instance_output)]] const GeomInstanceOutput &instance_output,
+    [[resource_table, condition(use_instance_smooth)]] SmoothInstance &smooth_data,
     [[resource_table, condition(use_material_frame_buffer)]] const MaterialFrameBufferResources &matbuf,
-    [[resource_table, condition(use_material_frame_buffer)]] MaterialFrameBufferVertexResources &matbuf_vert,
+    [[resource_table, condition(use_material_frame_writer)]] MaterialFrameBufferVertexResources &matbuf_vert,
     [[resource_table, condition(is_shadow_pipe)]] const GeomShadow &shadow,
     [[resource_table, condition(use_clip_plane)]] const ClipPlane &clip_srt,
     [[resource_table, condition(use_velocity)]] const GeometryVelocity &geo_vel,
@@ -92,10 +138,20 @@ struct GeomInstanceOutput {
   init_globals_mesh(interp, sd, float3(0.0f));
   if (pipe.use_instance_output) [[static_branch]] {
     instance_interp.index = inst_index - instance_output.instance_output_first;
+    instance_interp.source_position = interp.P;
     sd.instance_output_index = instance_interp.index;
   }
 
   attrib_load(MeshVertex{vert_in.pos, to_float3x3(obj.model_inverse), lP_orco});
+
+  if (pipe.use_instance_state) [[static_branch]] {
+    if (kg.zone_state.instance_level > 0) {
+      /* One point per instance. A Vertex read needs an explicit point index here. */
+      nodetree_frame_buffer_vert(kg, sd);
+      out_position = float4(0.0f, 0.0f, 0.0f, 1.0f);
+      return;
+    }
+  }
 
   if (pipe.use_material_frame_buffer) [[static_branch]] {
     uint4 header = floatBitsToUint(matbuf.matbuf_read[0]);
@@ -105,15 +161,37 @@ struct GeomInstanceOutput {
       sd.matbuf_point_id = int(corner.x);
       sd.matbuf_owner = corner.y != 0u;
     }
-    sd.matbuf_evaluate = matbuf_vert.matbuf_evaluate != 0;
+    if (pipe.use_material_frame_writer) [[static_branch]] {
+      sd.matbuf_evaluate = matbuf_vert.matbuf_evaluate != 0;
+    }
     nodetree_frame_buffer_reads_vert(kg, sd);
     matbuf_interp.read_count = sd.matbuf_read_count;
-    if (sd.matbuf_evaluate && sd.matbuf_owner) {
-      nodetree_frame_buffer_vert(kg, sd);
+    if (pipe.use_material_frame_writer) [[static_branch]] {
+      if (sd.matbuf_evaluate && sd.matbuf_owner) {
+        nodetree_frame_buffer_vert(kg, sd);
+      }
     }
   }
 
-  interp.P += nodetree_displacement_vert(kg, sd);
+  if (pipe.use_instance_smooth) [[static_branch]] {
+    int stride = smooth_data.fan_config.x;
+    int layer = sd.instance_output_index;
+    int base = (2 + layer) * stride;
+    if (smooth_data.fan_config.y == 0) {
+      if (layer == 0) {
+        smooth_data.instance_fans[stride + vert_id] = float4(interp.P, 1.0f);
+      }
+      interp.P += nodetree_displacement_vert(kg, sd);
+      smooth_data.instance_fans[base + vert_id] = float4(interp.P, 1.0f);
+    }
+    else {
+      interp.P = smooth_data.instance_fans[base + vert_id].xyz;
+      interp.N = instance_smooth_normal(smooth_data, vert_id, base, interp.N);
+    }
+  }
+  else {
+    interp.P += nodetree_displacement_vert(kg, sd);
+  }
 
   if (pipe.use_clip_plane) [[static_branch]] {
     clip_interp.clip_distance = dot(clip_srt.clip_plane.plane, float4(interp.P, 1.0f));

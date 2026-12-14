@@ -33,6 +33,7 @@
 #include "NOD_shader_nodes_inline.hh"
 
 #include "GPU_material.hh"
+#include "GPU_vertex_field.hh"
 #include "GPU_pass.hh"
 #include "GPU_shader.hh"
 #include "GPU_texture.hh"
@@ -41,6 +42,7 @@
 #include "DRW_engine.hh"
 
 #include "gpu_node_graph.hh"
+#include "gpu_vertex_field_graph.hh"
 
 namespace blender {
 
@@ -95,6 +97,8 @@ struct GPUMaterial {
   GPUNodeGraph graph = {};
 
   Vector<GPUFrameBufferState> frame_buffers;
+  Vector<int> field_levels;
+  Vector<GPUVertexFieldUsage> field_usage;
 
   bool has_surface_output = false;
   bool has_volume_output = false;
@@ -189,7 +193,7 @@ GPUMaterialFromNodeTreeResult GPU_material_from_nodetree(
   ntreeGPUMaterialNodes(localtree, mat);
 
   if (instance_output_node_id != 0) {
-    GPU_material_flag_set(mat, GPU_MATFLAG_TRANSPARENT);
+    /* Keep the actual surface transparency for instance depth testing. */
     if (GPUNodeLink *position = mat->graph.outlink_displacement) {
       GPU_link(mat,
                "node_instance_output_displacement",
@@ -226,6 +230,10 @@ GPUMaterialFromNodeTreeResult GPU_material_from_nodetree(
         mat, &mat->graph, mat->name.c_str(), engine, true, callback, thunk, true);
   }
 
+  if (!mat->frame_buffers.is_empty()) {
+    mat->field_usage = vertex_field::field_usage(mat->graph, int(mat->frame_buffers.size()));
+    mat->field_levels = vertex_field::evaluation_levels(mat->graph, GPU_material_frame_buffers(mat));
+  }
   gpu_node_graph_free_nodes(&mat->graph);
 
 #if 0
@@ -605,10 +613,14 @@ void GPU_material_add_output_link_aov(GPUMaterial *material, GPUNodeLink *link, 
 int GPU_material_frame_buffer_register(GPUMaterial *material,
                                        StringRef name,
                                        GPUFrameBufferStateType type,
-                                       bool is_write)
+                                       bool is_write,
+                                       bool is_instance)
 {
+  if (is_instance) {
+    GPU_material_flag_set(material, GPU_MATFLAG_INSTANCE_STATE);
+  }
   for (GPUFrameBufferState &state : material->frame_buffers) {
-    if (StringRef(state.name) == name) {
+    if (state.is_instance == is_instance && StringRef(state.name) == name) {
       state.writers += int(is_write);
       state.valid &= state.type == type && state.writers <= 1;
       if (!state.valid) {
@@ -618,8 +630,19 @@ int GPU_material_frame_buffer_register(GPUMaterial *material,
     }
   }
   const int slot = material->frame_buffers.size();
-  material->frame_buffers.append({std::string(name), type, int(is_write), slot, !name.is_empty()});
+  material->frame_buffers.append(
+      {std::string(name), type, int(is_write), slot, !name.is_empty(), is_instance});
   return slot;
+}
+
+Span<GPUVertexFieldUsage> GPU_vertex_field_usage(const GPUMaterial *material)
+{
+  return material->field_usage;
+}
+
+Span<int> GPU_vertex_field_levels(const GPUMaterial *material)
+{
+  return material->field_levels;
 }
 
 Span<const GPUFrameBufferState> GPU_material_frame_buffers(const GPUMaterial *material)

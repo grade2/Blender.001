@@ -30,6 +30,8 @@
 #include "DNA_modifier_types.h"
 #include "DNA_particle_types.h"
 #include "DNA_pointcloud_types.h"
+
+#include "GPU_capabilities.hh"
 #include "DNA_volume_types.h"
 
 #include "draw_cache.hh"
@@ -37,6 +39,7 @@
 #include "draw_sculpt.hh"
 
 #include "eevee_instance.hh"
+#include "eevee_vertex_field_topology.hh"
 
 namespace blender::eevee {
 
@@ -230,11 +233,16 @@ struct InstanceOutputDraw {
   int material_slot;
   int count;
   bool back_faces_only;
+  bool smooth;
+  MaterialFrameBufferKey zone_key;
+  InstanceFieldBinding fields = {};
 };
 
 static void collect_instance_outputs(Instance &inst,
                                      blender::Material *material,
                                      int material_slot,
+                                     const Mesh *mesh,
+                                     const Object *object,
                                      Vector<InstanceOutputDraw, 2> &r_draws)
 {
   if (material == nullptr || material->nodetree == nullptr) {
@@ -267,82 +275,29 @@ static void collect_instance_outputs(Instance &inst,
       continue;
     }
     const int count = socket->default_value_typed<bNodeSocketValueInt>()->value;
+    MaterialFrameBufferKey zone_key;
+    zone_key.object_uid = object->id.session_uid;
+    zone_key.material_uid = DEG_get_original(material)->id.session_uid;
+    zone_key.material_slot = material_slot;
+    zone_key.zone_id = output->identifier;
+    if (count <= 0) {
+      inst.material_frame_buffer.check_zone_count(zone_key, 0);
+    }
     if (count <= 0) {
       continue;
     }
-    GPUMaterial *gpu_material = inst.shaders.instance_output_shader_get(material,
-                                                                        output->identifier);
+    const bool smooth = mesh && mesh->corners_num > 0 && output->input_socket(1).is_directly_linked() &&
+                        mesh->normals_domain() != bke::MeshNormalDomain::Face &&
+                        uint64_t(mesh->corners_num) * (uint64_t(count) + 2) <=
+                            std::min<uint64_t>(INT_MAX, GPU_max_storage_buffer_size() / sizeof(float4));
+    GPUMaterial *gpu_material = inst.shaders.instance_output_shader_get(
+        material, output->identifier, smooth);
     if (gpu_material != nullptr && GPU_material_status(gpu_material) == GPU_MAT_SUCCESS) {
       const bool back_faces_only = (output->custom1 & SHD_INSTANCE_OUTPUT_BACK_FACES_ONLY) != 0;
-      r_draws.append({gpu_material, material_slot, count, back_faces_only});
+      r_draws.append({gpu_material, material_slot, count, back_faces_only, smooth, zone_key});
     }
   }
 }
-
-namespace {
-
-/** Track point correspondence and choose one stable face-corner per point and material slot. */
-struct MaterialFrameBufferTopology {
-  uint64_t fingerprint = 14695981039346656037ull;
-  Vector<Vector<int>> slot_point_corners;
-  Vector<int2> adjacency;
-  Vector<int> neighbors;
-
-  MaterialFrameBufferTopology(const Mesh &mesh, const int material_slots)
-      : slot_point_corners(material_slots, Vector<int>(mesh.verts_num, -1))
-  {
-    const auto hash = [&](const int value) {
-      fingerprint = (fingerprint ^ uint32_t(value)) * 1099511628211ull;
-    };
-
-    const OffsetIndices faces = mesh.faces();
-    const Span<int> corner_verts = mesh.corner_verts();
-    const VArray<int> material_indices = *mesh.attributes().lookup_or_default<int>(
-        "material_index", bke::AttrDomain::Face, 0);
-    hash(mesh.verts_num);
-    hash(mesh.faces_num);
-    hash(mesh.corners_num);
-    hash(mesh.edges_num);
-    Vector<Vector<int>> point_neighbors(mesh.verts_num);
-    for (const int2 edge : mesh.edges()) {
-      hash(edge.x);
-      hash(edge.y);
-      if (edge.x != edge.y) {
-        point_neighbors[edge.x].append(edge.y);
-        point_neighbors[edge.y].append(edge.x);
-      }
-    }
-    for (Vector<int> &connected : point_neighbors) {
-      std::sort(connected.begin(), connected.end());
-      const auto last = std::unique(connected.begin(), connected.end());
-      connected.resize(int(last - connected.begin()));
-      if (neighbors.size() + connected.size() > INT_MAX) {
-        /* An empty adjacency table makes draw reject the state before packing offsets. */
-        adjacency.clear();
-        neighbors.clear();
-        break;
-      }
-      adjacency.append(int2(int(neighbors.size()), int(connected.size())));
-      neighbors.extend(connected);
-    }
-    for (const int point : corner_verts) {
-      hash(point);
-    }
-    for (const int face : faces.index_range()) {
-      const int slot = std::clamp(material_indices[face], 0, material_slots - 1);
-      hash(faces[face].size());
-      hash(slot);
-      for (const int corner : faces[face]) {
-        int &representative = slot_point_corners[slot][corner_verts[corner]];
-        if (representative == -1) {
-          representative = corner;
-        }
-      }
-    }
-  }
-};
-
-}  // namespace
 
 void SyncModule::sync_mesh(const ObjectRef &ob_ref)
 {
@@ -373,7 +328,7 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
   Vector<InstanceOutputDraw, 2> instance_outputs;
   const Mesh *matbuf_mesh = nullptr;
   std::optional<MaterialFrameBufferTopology> matbuf_topology;
-  if (inst_.material_frame_buffer.has_history() && !inst_.camera.is_panoramic() &&
+  if (!inst_.camera.is_panoramic() &&
       ob_handle.object->type == OB_MESH && ob_handle.object->mode == OB_MODE_OBJECT &&
       !ob_ref.is_dupli() && !ob_ref.is_range())
   {
@@ -392,12 +347,28 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
     Material &material = material_array.materials[i];
     synced_materials.append(&material);
 
+    const int64_t zone_start = instance_outputs.size();
+
     if (!(ob_handle.object->visibility_flag & OB_HIDE_CAMERA)) {
       blender::Material *blender_mat = inst_.materials.material_override;
       if (blender_mat == nullptr) {
         blender_mat = BKE_object_material_get_eval(ob_handle.object, i + 1);
       }
-      collect_instance_outputs(inst_, blender_mat, i, instance_outputs);
+      collect_instance_outputs(inst_, blender_mat, i, matbuf_mesh,
+                               DEG_get_original(ob_handle.object), instance_outputs);
+    }
+    Vector<InstanceFieldBinding *, 2> consumers;
+    for (InstanceOutputDraw &zone : instance_outputs.as_mutable_span().drop_front(zone_start)) {
+      if (GPU_material_flag_get(zone.gpu_material, GPU_MATFLAG_FRAME_BUFFER)) {
+        zone.fields.material = zone.gpu_material;
+        bool needs_mesh = GPU_material_flag_get(zone.gpu_material, GPU_MATFLAG_VERTEX_TOPOLOGY);
+        for (const auto &state : GPU_material_frame_buffers(zone.gpu_material)) {
+          needs_mesh |= !state.is_instance;
+        }
+        if (needs_mesh) {
+          consumers.append(&zone.fields);
+        }
+      }
     }
 
     if (material.has_volume) {
@@ -430,7 +401,9 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
       MaterialFrameBufferKey key;
       Span<int> corner_verts;
       Span<int> point_corners;
-      if (matbuf_mesh && GPU_material_flag_get(pass.gpumat, GPU_MATFLAG_FRAME_BUFFER)) {
+      if (matbuf_mesh &&
+          (!consumers.is_empty() || GPU_material_flag_get(pass.gpumat, GPU_MATFLAG_FRAME_BUFFER)))
+      {
         if (!matbuf_topology) {
           matbuf_topology.emplace(*matbuf_mesh, int(material_array.gpu_materials.size()));
         }
@@ -456,10 +429,11 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
                                        key,
                                        matbuf_mesh ? matbuf_mesh->verts_num : 0,
                                        corner_verts,
-                                        point_corners,
-                                        matbuf_mesh ? matbuf_mesh->corners_num : 0,
-                                        matbuf_topology ? matbuf_topology->adjacency.as_span() : Span<int2>(),
-                                        matbuf_topology ? matbuf_topology->neighbors.as_span() : Span<int>());
+                                       point_corners,
+                                       matbuf_mesh ? matbuf_mesh->corners_num : 0,
+                                       matbuf_topology ? matbuf_topology->adjacency.as_span() : Span<int2>(),
+                                       matbuf_topology ? matbuf_topology->neighbors.as_span() : Span<int>(),
+                                       consumers);
     });
 
     sync_alpha_blended_passes(ob_handle, material, [&](const MaterialPass &pass, int instance) {
@@ -491,6 +465,10 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
     }
     draw::Batch *geometry = batches[draw.material_slot];
     instance_materials.append(draw.gpu_material);
+    Vector<int4> fans;
+    if (draw.smooth) {
+      fans = instance_normal_fans(*matbuf_mesh, draw.material_slot, int(slot_materials.size()));
+    }
 
     for (const int instance : IndexRange(ob_handle.instances_count())) {
       PassMain::Sub *prepass = nullptr;
@@ -504,6 +482,19 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
                                               /*is_instance_output=*/true,
                                               draw.back_faces_only);
       if (pass != nullptr) {
+        InstanceFieldBinding fields = draw.fields;
+        if (GPU_material_flag_get(draw.gpu_material, GPU_MATFLAG_INSTANCE_STATE)) {
+          inst_.material_frame_buffer.check_zone_count(draw.zone_key, draw.count);
+          inst_.material_frame_buffer.prepare_zone(draw.zone_key, fields, *geometry,
+              ResourceHandleRange(instance_handles.sub_handle(instance)), draw.count, draw.smooth);
+        }
+        if (fields.material) {
+          inst_.material_frame_buffer.bind_instance(*pass, fields);
+        }
+        if (draw.smooth) {
+          inst_.material_frame_buffer.bind_normals(*pass, draw.gpu_material, *geometry,
+              ResourceHandleRange(instance_handles.sub_handle(instance)), fields, fans, draw.count);
+        }
         pass->draw(geometry,
                    draw.count,
                    -1,

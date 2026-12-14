@@ -106,6 +106,9 @@ set(SRC
   engines/eevee/eevee_film.cc
   engines/eevee/eevee_hizbuffer.cc
   engines/eevee/eevee_instance.cc
+  engines/eevee/eevee_material_frame_buffer.cc
+  engines/eevee/eevee_material_frame_buffer.hh
+  engines/eevee/eevee_vertex_field_topology.hh
   engines/eevee/eevee_light.cc
   engines/eevee/eevee_lightcache.cc
   engines/eevee/eevee_lightprobe.cc
@@ -516,6 +519,7 @@ set(SHADER_SRC_EEVEE
   engines/eevee/shaders/eevee_uniform.bsl.hh
   engines/eevee/shaders/eevee_utility_tx.bsl.hh
   engines/eevee/shaders/eevee_velocity.bsl.hh
+  engines/eevee/shaders/eevee_vertex_field.bsl.hh
   engines/eevee/shaders/eevee_volume.bsl.hh
   engines/eevee/shaders/eevee_volume_lib.bsl.hh
 

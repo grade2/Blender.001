@@ -43,6 +43,7 @@
 #include "COM_context.hh"
 #include "COM_conversion_operation.hh"
 #include "COM_domain.hh"
+#include "COM_frame_buffer_store.hh"
 #include "COM_meta_data.hh"
 #include "COM_node_group_operation.hh"
 #include "COM_realize_on_domain_operation.hh"
@@ -68,6 +69,49 @@
 namespace blender {
 
 namespace render {
+
+class ScopedCompositorGPUContext {
+  GHOST_IContext *render_context_ = nullptr;
+  bool enabled_;
+
+ public:
+  ScopedCompositorGPUContext(Render &render, bool enable) : enabled_(enable)
+  {
+    if (!enabled_) {
+      return;
+    }
+    if (!BLI_thread_is_main()) {
+      render_context_ = RE_system_gpu_context_get(&render);
+    }
+    if (!render_context_) {
+      DRW_gpu_context_enable();
+      return;
+    }
+    WM_system_gpu_context_activate(render_context_);
+    void *blender_context = RE_blender_gpu_context_ensure(&render);
+    GPU_render_begin();
+    GPU_context_active_set(static_cast<GPUContext *>(blender_context));
+  }
+
+  ~ScopedCompositorGPUContext()
+  {
+    if (!enabled_) {
+      return;
+    }
+    if (!render_context_) {
+      DRW_gpu_context_disable();
+      return;
+    }
+    GPU_context_active_set(nullptr);
+    GPU_render_end();
+    WM_system_gpu_context_release(render_context_);
+  }
+
+  bool is_active() const
+  {
+    return enabled_ && (render_context_ || DRW_gpu_context_is_enabled());
+  }
+};
 
 class Context : public compositor::Context {
  private:
@@ -122,6 +166,11 @@ class Context : public compositor::Context {
   void set_gpu_supported(const bool supported)
   {
     gpu_supported_ = supported;
+  }
+
+  compositor::FrameBufferStore *frame_buffer_store() const override
+  {
+    return input_data_.frame_buffer_store;
   }
 
   bool use_gpu() const override
@@ -745,7 +794,7 @@ class Context : public compositor::Context {
 
   void evaluate()
   {
-    if (this->write_frame_cache()) {
+    if (!this->frame_buffer_store() && this->write_frame_cache()) {
       return;
     }
 
@@ -850,27 +899,13 @@ class Compositor {
     bke::ComputeContextCache compute_context_cache;
     Context context(cache_manager_, compute_context_cache, input_data);
 
-    if (context.use_gpu()) {
-      /* For main thread rendering in background mode, blocking rendering, or when we do not have a
-       * render system GPU context, use the DRW context directly, while for threaded rendering when
-       * we have a render system GPU context, use the render's system GPU context to avoid blocking
-       * with the global DST. */
-      GHOST_IContext *re_system_gpu_context = RE_system_gpu_context_get(&render_);
-      if (BLI_thread_is_main() || re_system_gpu_context == nullptr) {
-        DRW_gpu_context_enable();
-        context.set_gpu_supported(DRW_gpu_context_is_enabled());
-      }
-      else if (re_system_gpu_context) {
-        WM_system_gpu_context_activate(re_system_gpu_context);
+    const bool requested_gpu = context.use_gpu();
+    const ScopedCompositorGPUContext gpu_context(render_, requested_gpu);
+    context.set_gpu_supported(gpu_context.is_active());
 
-        void *re_blender_gpu_context = RE_blender_gpu_context_ensure(&render_);
-
-        GPU_render_begin();
-        GPU_context_active_set(static_cast<GPUContext *>(re_blender_gpu_context));
-      }
-      else {
-        context.set_gpu_supported(false);
-      }
+    if (input_data.frame_buffer_store && (!requested_gpu || gpu_context.is_active())) {
+      input_data.frame_buffer_store->begin_view(
+          context, input_data.frame_buffer_identity, input_data.frame_buffer_durable_identity);
     }
 
     {
@@ -890,17 +925,6 @@ class Compositor {
 
     if (context.use_gpu()) {
       gpu::TexturePool::get().reset();
-
-      GHOST_IContext *re_system_gpu_context = RE_system_gpu_context_get(&render_);
-      if (BLI_thread_is_main() || re_system_gpu_context == nullptr) {
-        DRW_gpu_context_disable();
-      }
-      else {
-        GPU_context_active_set(nullptr);
-        GPU_render_end();
-        GHOST_IContext *re_system_gpu_context = RE_system_gpu_context_get(&render_);
-        WM_system_gpu_context_release(re_system_gpu_context);
-      }
     }
   }
 
@@ -951,6 +975,25 @@ void Render::compositor_free()
 void RE_compositor_execute(const render::CompositorInputData input_data)
 {
   input_data.render.compositor_execute(input_data);
+}
+
+bool RE_compositor_finish_frame(Render &render, compositor::FrameBufferStore &store, bool commit)
+{
+  const render::ScopedCompositorGPUContext gpu_context(render,
+                                                        GPU_backend_get_type() != GPU_BACKEND_NONE);
+  if (commit && !store.failed()) {
+    store.commit_frame();
+    return true;
+  }
+  store.discard_frame();
+  return false;
+}
+
+void RE_compositor_clear_frame_history(Render &render, compositor::FrameBufferStore &store)
+{
+  const render::ScopedCompositorGPUContext gpu_context(render,
+                                                        GPU_backend_get_type() != GPU_BACKEND_NONE);
+  store.clear();
 }
 
 void RE_compositor_free(Render &render)

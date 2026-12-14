@@ -2086,15 +2086,27 @@ static void def_sh_frame_buffer_name(BlenderRNA * /*brna*/, StructRNA *srna)
 
 static void def_sh_frame_buffer(BlenderRNA *brna, StructRNA *srna)
 {
+  static const EnumPropertyItem domain_items[] = {
+      {0, "VERTEX", 0, "Vertex", "Store one value per evaluated mesh point"},
+      {1, "INSTANCE", 0, "Instance", "Store one value per instance in an Instance Output zone"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
   static const EnumPropertyItem data_type_items[] = {
       {SHD_FRAME_BUFFER_FLOAT, "FLOAT", 0, "Float", "Store a scalar value"},
       {SHD_FRAME_BUFFER_VECTOR, "VECTOR", 0, "Vector", "Store a three-component vector"},
       {0, nullptr, 0, nullptr, nullptr},
   };
+  PropertyRNA *prop = RNA_def_property(srna, "domain", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_sdna(prop, nullptr, "custom2");
+  RNA_def_property_enum_items(prop, domain_items);
+  RNA_def_property_enum_default(prop, 0);
+  RNA_def_property_ui_text(prop, "Domain", "Elements addressed by the frame buffer");
+  RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_socket_update");
+
   def_sh_frame_buffer_name(brna, srna);
   RNA_def_struct_sdna_from(srna, "NodeShaderFrameBuffer", "storage");
 
-  PropertyRNA *prop = RNA_def_property(srna, "data_type", PROP_ENUM, PROP_NONE);
+  prop = RNA_def_property(srna, "data_type", PROP_ENUM, PROP_NONE);
   RNA_def_property_enum_items(prop, data_type_items);
   RNA_def_property_ui_text(prop, "Data Type", "Type of the named frame buffer state");
   RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_socket_update");
@@ -2102,19 +2114,42 @@ static void def_sh_frame_buffer(BlenderRNA *brna, StructRNA *srna)
   RNA_def_struct_sdna_from(srna, "bNode", nullptr);
 }
 
+/* Define this bNode property before binding the other properties to node storage. */
+static void def_sh_frame_source(StructRNA *srna)
+{
+  static const EnumPropertyItem frame_source_items[] = {
+      {0, "PREVIOUS", 0, "Previous Frame", "Read values stored in the previous frame"},
+      {1, "CURRENT", 0, "Current Frame", "Read values written in the current frame"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  PropertyRNA *prop = RNA_def_property(srna, "frame_source", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_sdna(prop, nullptr, "custom1");
+  RNA_def_property_enum_items(prop, frame_source_items);
+  RNA_def_property_enum_default(prop, 0);
+  RNA_def_property_ui_text(prop, "Frame Source", "Frame to read the buffer from");
+  RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_update");
+}
+
+static void def_sh_vertex_field(BlenderRNA *brna, StructRNA *srna)
+{
+  def_sh_frame_source(srna);
+  def_sh_frame_buffer_name(brna, srna);
+}
+
 static void def_sh_read_frame_buffer(BlenderRNA *brna, StructRNA *srna)
 {
   static const EnumPropertyItem address_mode_items[] = {
-      {SHD_FRAME_BUFFER_CURRENT, "CURRENT", 0, "Current Vertex", "Read the current vertex"},
-      {SHD_FRAME_BUFFER_INDEX, "INDEX", 0, "Vertex Index", "Read an evaluated mesh point index"},
+      {SHD_FRAME_BUFFER_CURRENT, "CURRENT", 0, "Current", "Read the current element"},
+      {SHD_FRAME_BUFFER_INDEX, "INDEX", 0, "Index", "Read the element at the specified index"},
       {0, nullptr, 0, nullptr, nullptr},
   };
+  def_sh_frame_source(srna);
   def_sh_frame_buffer(brna, srna);
   RNA_def_struct_sdna_from(srna, "NodeShaderFrameBuffer", "storage");
 
   PropertyRNA *prop = RNA_def_property(srna, "address_mode", PROP_ENUM, PROP_NONE);
   RNA_def_property_enum_items(prop, address_mode_items);
-  RNA_def_property_ui_text(prop, "Address Mode", "How to select the vertex to read");
+  RNA_def_property_ui_text(prop, "Address Mode", "How to select the element to read");
   RNA_def_property_update(prop, NC_NODE | NA_EDITED, "rna_Node_socket_update");
 
   RNA_def_struct_sdna_from(srna, "bNode", nullptr);
@@ -2336,8 +2371,8 @@ void RNA_def_nodes_shader(BlenderRNA *brna)
   define("ShaderNode", "ShaderNodeVectorRotate", def_sh_vector_rotate);
   define("ShaderNode", "ShaderNodeVectorTransform", def_sh_vect_transform);
   define("ShaderNode", "ShaderNodeVertexColor", def_sh_vertex_color);
-  define("ShaderNode", "ShaderNodeVertexFieldStatistics", def_sh_frame_buffer_name);
-  define("ShaderNode", "ShaderNodeVertexFieldNeighborhood", def_sh_frame_buffer_name);
+  define("ShaderNode", "ShaderNodeVertexFieldStatistics", def_sh_vertex_field);
+  define("ShaderNode", "ShaderNodeVertexFieldNeighborhood", def_sh_vertex_field);
   define("ShaderNode", "ShaderNodeVertexInfo");
   define("ShaderNode", "ShaderNodeVertexNeighbor");
   define("ShaderNode", "ShaderNodeVolumeAbsorption");

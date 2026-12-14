@@ -31,14 +31,14 @@ float4 closure_to_rgba_forward(KernelGlobals &kg, ShadingData &sd, Closure /*cl_
 
     float3 radiance, transmittance;
     eevee::forward_lighting_eval(
-        kg, sd, views.get(0), resource_id, sd.thickness, frag_co, radiance, transmittance);
+        kg, sd, views.get(0), resource_id, sd.thickness, frag_co, false, radiance, transmittance);
 
     /* Reset for the next closure tree. */
     float noise = util_tx.fetch(frag_co, UTIL_BLUE_NOISE_LAYER).r;
     float closure_rand = fract(noise + sampling.rng_1D_get(SAMPLING_CLOSURE));
     closure_weights_reset(kg, sd, closure_rand);
 
-    if (pipe.use_probe_resources && pipe.use_forward_lighting &&
+    if (pipe.use_probe_resources && pipe.use_previous_layer &&
         pipe.use_transparency) [[static_branch]] {
       [[resource_table]] eevee::LightprobeRenderData &lightprobes = kg.lightprobes;
       [[resource_table]] eevee::LightprobeSphereRenderData &lp_spheres = lightprobes.spheres;
@@ -67,6 +67,36 @@ float4 closure_to_rgba_forward(KernelGlobals &kg, ShadingData &sd, Closure /*cl_
 
 namespace eevee {
 
+/* Carry smooth/custom normals with the change of geometric normal. The derivatives of
+ * both positions use the same screen orientation, including on back faces. */
+void instance_normal_update(ShadingData &sd, float3 source_position, bool inverted)
+{
+  float3 src = safe_normalize(cross(gpu_dfdx(source_position), gpu_dfdy(source_position)));
+  if (inverted) {
+    src = -src;
+  }
+  float3 dst = sd.Ng;
+  if (dot(src, src) == 0.0f || dot(dst, dst) == 0.0f) {
+    return;
+  }
+  float3 axis = cross(src, dst);
+  float denom = 1.0f + dot(src, dst);
+  float3 n = sd.N;
+  if (denom > 1e-5f) {
+    float3 delta = cross(axis, n);
+    n = safe_normalize(n + delta + cross(axis, delta) / denom);
+  }
+  else {
+    n = dst;
+  }
+  sd.Ni = n * length(sd.Ni);
+  sd.N = n;
+}
+
+struct SurfaceForwardSettings {
+  [[push_constant]] bool use_blended_screen_reflection;
+};
+
 struct SurfaceForwardFragOut {
   /* Splitting RGB components into different target to overcome the lack of dual source blending
    * with multiple render targets. */
@@ -81,6 +111,7 @@ struct SurfaceForwardFragOut {
 [[fragment]] [[early_fragment_tests]]
 void surf_forward([[resource_table]] KernelGlobals &kg,
                   [[resource_table]] PipelineConstants &pipe,
+                  [[resource_table]] const SurfaceForwardSettings &settings,
                   [[resource_table]] LightEvalIterator & /*lights*/,
                   [[resource_table]] LightprobeRenderData & /*lightprobes*/,
                   [[resource_table]] LightprobePlaneRenderData & /*lightprobe_planes*/,
@@ -93,6 +124,8 @@ void surf_forward([[resource_table]] KernelGlobals &kg,
                   [[resource_table]] const UtilityTexture &util_tx,
                   [[in]] const VertOutCommon &interp,
                   [[in, condition(use_instance_output)]] const VertOutInstanceOutput &instance_interp,
+                  [[resource_table, condition(use_material_frame_buffer)]] MaterialFrameBufferResources &matbuf,
+                  [[in, condition(use_material_frame_buffer)]] const VertOutMaterialFrameBuffer &matbuf_interp,
                   [[in]] [[condition(is_curves)]] const VertOutCurves &curves_interp,
                   [[in]] [[condition(is_pointcloud)]] const VertOutPointcloud &ptcloud_interp,
                   [[frag_coord]] const float4 frag_co,
@@ -113,6 +146,15 @@ void surf_forward([[resource_table]] KernelGlobals &kg,
   ShadingData sd = init_globals(pipe, uni, interp, view, front_face, frag_co);
   if (pipe.use_instance_output) [[static_branch]] {
     sd.instance_output_index = instance_interp.index;
+    if (pipe.use_instance_smooth) [[static_branch]] {
+      if (dot(interp.N, interp.N) == 0.0f) {
+        sd.N = sd.Ng;
+        sd.Ni = sd.Ng;
+      }
+    }
+    else {
+      instance_normal_update(sd, instance_interp.source_position, uni.pipeline_buf.is_main_view_inverted);
+    }
   }
   if (pipe.is_mesh) [[static_branch]] {
     init_globals_mesh(interp, sd, barycentric_co);
@@ -122,6 +164,10 @@ void surf_forward([[resource_table]] KernelGlobals &kg,
   }
   else if (pipe.is_pointcloud) [[static_branch]] {
     init_globals_pointcloud(ptcloud_interp, sd);
+  }
+
+  if (pipe.use_material_frame_buffer) [[static_branch]] {
+    material_buffer_load_reads(sd);
   }
 
   float noise = util_tx.fetch(frag_co.xy, UTIL_BLUE_NOISE_LAYER).r;
@@ -135,8 +181,19 @@ void surf_forward([[resource_table]] KernelGlobals &kg,
   nodetree_surface(kg, sd, closure_rand);
 
   float3 radiance, transmittance;
-  eevee::forward_lighting_eval(
-      kg, sd, view, resource_id, sd.thickness, frag_co.xy, radiance, transmittance);
+  bool use_screen_reflection = false;
+  if (pipe.use_reflection) [[static_branch]] {
+    use_screen_reflection = settings.use_blended_screen_reflection;
+  }
+  eevee::forward_lighting_eval(kg,
+                               sd,
+                               view,
+                               resource_id,
+                               sd.thickness,
+                               frag_co.xy,
+                               use_screen_reflection,
+                               radiance,
+                               transmittance);
 
   if (pipe.use_lighting_nodes) [[static_branch]] {
     radiance += sd.light_accum.diffuse_light;

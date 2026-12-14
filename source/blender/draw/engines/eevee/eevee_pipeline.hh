@@ -502,6 +502,11 @@ class DeferredPipeline {
 
   void debug_draw(draw::View &view, gpu::FrameBuffer *combined_fb);
 
+  bool uses_screen_reflection() const
+  {
+    return opaque_layer_.use_screen_reflection_ || refraction_layer_.use_screen_reflection_;
+  }
+
   bool is_empty() const
   {
     return opaque_layer_.is_empty() && refraction_layer_.is_empty();

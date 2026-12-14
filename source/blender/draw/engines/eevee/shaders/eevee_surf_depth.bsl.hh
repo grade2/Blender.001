@@ -28,6 +28,40 @@ float4 closure_to_rgba_depth(KernelGlobals &kg, ShadingData &sd, Closure /*cl*/)
 
 namespace eevee {
 
+/** Offset the complete mask per geometric plane, rather than randomizing each fragment. */
+float blue_noise_threshold(const UtilityTexture &util_tx,
+                           int2 pixel,
+                           float3 position,
+                           float3 normal,
+                           uint resource_id,
+                           int mode,
+                           uint phase)
+{
+  /* Canonicalize the plane orientation so view handedness does not change its key. */
+  float3 axis = abs(normal);
+  float sign_component = (axis.x >= max(axis.y, axis.z)) ? normal.x :
+                         (axis.y >= axis.z)            ? normal.y :
+                                                         normal.z;
+  normal = (sign_component < 0.0f) ? -normal : normal;
+  float3 normal_key = round(normal * 64.0f) + 0.0f;
+  float distance_key = round(dot(normal, position) * 4096.0f) + 0.0f;
+  uint seed = random::detail::pcg(resource_id ^ floatBitsToUint(distance_key));
+  seed = random::detail::pcg(seed ^ floatBitsToUint(normal_key.x));
+  seed = random::detail::pcg(seed ^ floatBitsToUint(normal_key.y));
+  seed = random::detail::pcg(seed ^ floatBitsToUint(normal_key.z));
+  pixel += int2(int(seed & 127u), int((seed >> 7u) & 127u));
+
+  if (mode == TRANSPARENCY_NOISE_BLUE_NOISE) {
+    return clamp(util_tx.fetch(float2(pixel), UTIL_BLUE_NOISE_LAYER).r, 1.0e-6f, 1.0f);
+  }
+
+  /* The four channels of each utility layer hold four consecutive temporal slices. */
+  uint phase_offset = seed >> 14u;
+  int slice = int((phase + phase_offset) % UTIL_TRANSPARENCY_STBN_DEPTH);
+  int layer = UTIL_TRANSPARENCY_STBN_LAYER + slice / 4;
+  return util_tx.fetch(float2(pixel), float(layer))[slice % 4];
+}
+
 /* WORKAROUND(fclem): This is not supposed to be needed.
  * But Metal still writes to the velocity buffer if the frag output is defined. And conditions are
  * not yet supported on in/out. */
@@ -50,7 +84,7 @@ void surf_depth([[resource_table]] KernelGlobals &kg,
                 [[resource_table]] PipelineConstants &pipe,
                 [[resource_table]] const Uniform &uni,
                 [[resource_table]] const Sampling &sampling,
-                [[resource_table]] const UtilityTexture & /*util_tx*/,
+                [[resource_table]] const UtilityTexture &util_tx,
                 [[resource_table]] const draw::View &views,
                 [[resource_table]] [[condition(use_velocity)]] const GeometryVelocity &geo_vel,
                 [[frag_coord]] const float4 frag_co,
@@ -89,12 +123,28 @@ void surf_depth([[resource_table]] KernelGlobals &kg,
       sd.transmittance = gsplat_amend_transmittance(gsplat_interp, sd.transmittance);
     }
 
-    /* Hashed alpha test. Transparency is 1 - alpha, so `(1 - alpha) > alpha_threshold`. */
-    const float alpha_hash_offset = sampling.rng_1D_get(SAMPLING_TRANSPARENCY);
-    const float alpha_threshold = draw::transparency::hashed_alpha_threshold(
-        uni.pipeline_buf.alpha_hash_scale, alpha_hash_offset, sd.P);
-    const float transparency = average(sd.transmittance);
-    if (transparency > alpha_threshold) {
+    float noise_offset = sampling.rng_1D_get(SAMPLING_TRANSPARENCY);
+
+    float threshold;
+    int noise_mode = uni.pipeline_buf.transparency_noise;
+    if (uni.pipeline_buf.ray_type == RAY_TYPE_CAMERA &&
+        (noise_mode == TRANSPARENCY_NOISE_BLUE_NOISE || noise_mode == TRANSPARENCY_NOISE_STBN))
+    {
+      threshold = blue_noise_threshold(util_tx,
+                                                            int2(frag_co.xy),
+                                                            sd.P,
+                                                            sd.Ng,
+                                                            sd.resource_id_raw,
+                                                            noise_mode,
+                                                            uni.pipeline_buf.transparency_noise_phase);
+    }
+    else {
+      threshold = draw::transparency::hashed_alpha_threshold(
+          uni.pipeline_buf.alpha_hash_scale, noise_offset, sd.P);
+    }
+
+    float transparency = average(sd.transmittance);
+    if (transparency > threshold) {
       gpu_discard_fragment();
       return;
     }

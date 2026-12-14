@@ -68,6 +68,7 @@ void RayTraceModule::init()
   }
   /* Always initialize thickness, for the ray-cast node. */
   data_.thickness = ray_tracing_options_.screen_trace_thickness;
+  data_.quality = 1.0f - 0.95f * ray_tracing_options_.screen_trace_quality;
 
   tracing_method_ = RaytraceEEVEE_Method(sce_eevee.ray_tracing_method);
   fast_gi_ray_count_ = sce_eevee.fast_gi_ray_count;

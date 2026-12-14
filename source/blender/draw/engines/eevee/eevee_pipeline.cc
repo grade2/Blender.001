@@ -457,6 +457,9 @@ void ForwardPipeline::sync()
       opaque_ps_.bind_resources(inst_.volume_probes);
       opaque_ps_.bind_resources(inst_.sphere_probes);
       opaque_ps_.bind_resources(inst_.planar_probes);
+      /* Forward opaque and transparent draws reflect the same deferred layer. */
+      opaque_ps_.bind_texture(HIZ_PREVIOUS_LAYER_TEX_SLOT, &inst_.hiz_buffer.back.ref_tx_);
+      opaque_ps_.bind_texture(RADIANCE_PREVIOUS_LAYER_TEX_SLOT, &inst_.render_buffers.combined_tx);
     }
 
     const DRWState state = DRW_STATE_WRITE_COLOR | DRW_STATE_CLIP_CONTROL_UNIT_RANGE |
@@ -565,8 +568,13 @@ void ForwardPipeline::transparent_add(const Object *ob,
   DRWState prepass_state = DRW_STATE_WRITE_DEPTH | DRW_STATE_CLIP_CONTROL_UNIT_RANGE |
                            inst_.film.depth.test_state;
 
-  DRWState material_state = DRW_STATE_WRITE_COLOR | DRW_STATE_BLEND_TRANSPARENCY |
-                            DRW_STATE_CLIP_CONTROL_UNIT_RANGE | inst_.film.depth.test_state;
+  /* Instance positions are evaluated here, not in the source mesh depth prepass. */
+  const bool opaque_instance = is_instance_output &&
+                               !GPU_material_flag_get(gpumat, GPU_MATFLAG_TRANSPARENT) &&
+                               !GPU_material_flag_get(gpumat, GPU_MATFLAG_HOLDOUT);
+  DRWState material_state = DRW_STATE_WRITE_COLOR | DRW_STATE_CLIP_CONTROL_UNIT_RANGE |
+                            inst_.film.depth.test_state;
+  material_state |= opaque_instance ? DRW_STATE_WRITE_DEPTH : DRW_STATE_BLEND_TRANSPARENCY;
 
   if (is_instance_output && back_faces_only) {
     material_state |= DRW_STATE_CULL_FRONT;
@@ -576,7 +584,8 @@ void ForwardPipeline::transparent_add(const Object *ob,
     material_state |= DRW_STATE_CULL_BACK;
   }
 
-  has_transparent_ = true;
+  has_opaque_ |= opaque_instance;
+  has_transparent_ |= !opaque_instance;
   has_colored_transparency_ |= GPU_material_flag_get(gpumat,
                                                      GPU_MATFLAG_TRANSPARENT_MAYBE_COLORED);
   has_holdout_ |= GPU_material_flag_get(gpumat, GPU_MATFLAG_HOLDOUT) ||
@@ -585,9 +594,9 @@ void ForwardPipeline::transparent_add(const Object *ob,
    * since this function is not called from PipelineModule::material_add. */
   inst_.pipelines.has_raycast |= GPU_material_flag_get(gpumat, GPU_MATFLAG_RAYCAST);
 
-  /* Must match the `use_forward_lighting && use_transparency` condition on previous_layer_hiz /
-   * previous_layer_radiance. */
-  const bool bind_previous_layer = GPU_material_flag_get(gpumat, GPU_MATFLAG_TRANSPARENT) ||
+  const bool has_reflection = GPU_material_flag_get(gpumat, GPU_MATFLAG_GLOSSY);
+  const bool bind_previous_layer = has_reflection ||
+                                   GPU_material_flag_get(gpumat, GPU_MATFLAG_TRANSPARENT) ||
                                    to_material_geometry(ob) == MAT_GEOM_GSPLAT;
 
   /* Transparent needs to use one sub pass per object to support reordering.
@@ -610,15 +619,19 @@ void ForwardPipeline::transparent_add(const Object *ob,
       pass->bind_texture(OBJECT_ID_TEX_SLOT, &inst_.render_buffers.object_id_tx);
       pass->bind_texture(PREPASS_NORMAL_TEX_SLOT, &inst_.render_buffers.prepass_normal_tx);
     }
+    if (has_reflection) {
+      pass->push_constant("use_blended_screen_reflection", false);
+    }
     r_prepass_subpass = pass;
   }
 
   /* Material */
   {
-    PassMain::Sub *pass = &transparent_ps_.sub(GPU_material_get_name(gpumat), sorting_value);
+    PassMain::Sub *pass = opaque_instance ? &opaque_ps_.sub(GPU_material_get_name(gpumat)) :
+                                            &transparent_ps_.sub(GPU_material_get_name(gpumat), sorting_value);
     pass->state_set(material_state);
     pass->material_set(*inst_.manager, gpumat, true, inst_.anisotropic_filtering);
-    if (bind_previous_layer) {
+    if (bind_previous_layer && !opaque_instance) {
       pass->bind_texture(HIZ_PREVIOUS_LAYER_TEX_SLOT, &inst_.hiz_buffer.back.ref_tx_);
       pass->bind_texture(RADIANCE_PREVIOUS_LAYER_TEX_SLOT, &inst_.render_buffers.combined_tx);
     }
@@ -626,6 +639,11 @@ void ForwardPipeline::transparent_add(const Object *ob,
       pass->bind_texture(RAYCAST_DEPTH_TEX_SLOT, &inst_.render_buffers.raycast_depth_tx);
       pass->bind_texture(OBJECT_ID_TEX_SLOT, &inst_.render_buffers.object_id_tx);
       pass->bind_texture(PREPASS_NORMAL_TEX_SLOT, &inst_.render_buffers.prepass_normal_tx);
+    }
+    if (has_reflection) {
+      pass->push_constant("use_blended_screen_reflection",
+                          inst_.raytracing.use_raytracing() &&
+                              inst_.scene->eevee.ray_tracing_method == RAYTRACE_EEVEE_METHOD_SCREEN);
     }
     r_material_subpass = pass;
   }
@@ -714,6 +732,7 @@ void ForwardPipeline::render(View &view,
   }
 
   transparent_fb.bind();
+  inst_.material_frame_buffer.evaluate_normals(inst_, view);
 
   if (use_colored_transparency()) {
     /* Split channel targets. Radiance in 1st channel, transmittance in 2nd channel. */

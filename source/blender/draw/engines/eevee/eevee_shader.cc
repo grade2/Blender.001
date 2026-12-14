@@ -30,6 +30,7 @@ namespace blender::eevee {
 
 /* The standard material options occupy the low bits of the material UUID. */
 static constexpr int instance_output_uuid_shift = 32;
+static constexpr uint64_t instance_smooth_bit = uint64_t(1) << 11;
 
 /* -------------------------------------------------------------------- */
 /** \name Module
@@ -574,6 +575,8 @@ const char *ShaderModule::static_shader_create_info_name_get(eShaderType shader_
       return "eevee_forward_resolve";
     case VERTEX_COPY:
       return "eevee_vertex_copy";
+    case VERTEX_FIELD_PUBLISH:
+      return "eevee_vertex_field_publish";
     case VOLUME_INTEGRATION:
       return "eevee_volume_integration";
     case VOLUME_OCCUPANCY_CONVERT:
@@ -1040,6 +1043,9 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
   ShaderCreateInfo &info = *reinterpret_cast<ShaderCreateInfo *>(codegen.create_info);
   const bool is_instance_output = (shader_uuid >> instance_output_uuid_shift) != 0;
   info.compilation_constant(gpu::shader::Type::bool_t, "use_instance_output", is_instance_output);
+  info.compilation_constant(gpu::shader::Type::bool_t,
+                            "use_instance_smooth",
+                            is_instance_output && (shader_uuid & instance_smooth_bit) != 0);
   if (is_instance_output) {
     info.define("EEVEE_INSTANCE_OUTPUT");
   }
@@ -1088,6 +1094,11 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
     }
   }
   info.compilation_constant(gpu::shader::Type::bool_t, "use_transparency", use_transparency);
+  const bool use_previous_layer =
+      (pipeline_type == MAT_PIPE_FORWARD &&
+       (use_transparency || GPU_material_flag_get(gpumat, GPU_MATFLAG_GLOSSY))) ||
+      (pipeline_type == MAT_PIPE_DEFERRED && use_shader_to_rgba && use_transparency);
+  info.compilation_constant(gpu::shader::Type::bool_t, "use_previous_layer", use_previous_layer);
 
   const bool use_raycast = (GPU_material_flag_get(gpumat, GPU_MATFLAG_RAYCAST) &&
                             ELEM(pipeline_type, MAT_PIPE_DEFERRED, MAT_PIPE_FORWARD));
@@ -1212,11 +1223,17 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
       gpu::shader::Type::int_t, "light_closure_count_transmit", max(1, transmit_eval_count));
 
   /* Enabling barycentric coordinate only works for triangle primitives. */
-  const bool use_material_frame_buffer = !is_instance_output &&
-                                         geometry_type == MAT_GEOM_MESH &&
-                                         pipeline_type == MAT_PIPE_DEFERRED &&
+  const bool use_material_frame_buffer = geometry_type == MAT_GEOM_MESH &&
+                                         (is_instance_output ? pipeline_type == MAT_PIPE_FORWARD :
+                                                               pipeline_type == MAT_PIPE_DEFERRED) &&
                                          GPU_material_flag_get(gpumat, GPU_MATFLAG_FRAME_BUFFER);
   info.compilation_constant(gpu::shader::Type::bool_t, "use_material_frame_buffer", use_material_frame_buffer);
+  info.compilation_constant(gpu::shader::Type::bool_t,
+                            "use_material_frame_writer",
+                            use_material_frame_buffer && !is_instance_output);
+  info.compilation_constant(gpu::shader::Type::bool_t,
+                            "use_instance_state",
+                            is_instance_output && GPU_material_flag_get(gpumat, GPU_MATFLAG_INSTANCE_STATE));
   const int frame_read_count = codegen.frame_buffer_read_count;
   info.compilation_constant(gpu::shader::Type::int_t, "matbuf_read_count", max(1, frame_read_count));
   if (frame_read_count > 1024 || frame_read_count * 4 > GPU_max_varying_floats()) {
@@ -1702,7 +1719,8 @@ GPUMaterial *ShaderModule::material_shader_get(blender::Material *blender_mat,
 }
 
 GPUMaterial *ShaderModule::instance_output_shader_get(blender::Material *blender_mat,
-                                                      int output_node_id)
+                                                      int output_node_id,
+                                                      bool smooth)
 {
   if (blender_mat->nodetree == nullptr || output_node_id <= 0) {
     return nullptr;
@@ -1713,6 +1731,7 @@ GPUMaterial *ShaderModule::instance_output_shader_get(blender::Material *blender
                                    MAT_GEOM_MESH,
                                    MAT_DISPLACEMENT_VERTEX_WITH_BUMP,
                                    to_thickness_type(blender_mat->thickness_mode)) |
+                               (smooth ? instance_smooth_bit : 0) |
                                (uint64_t(output_node_id) << instance_output_uuid_shift);
   CallbackThunk thunk = {this, nullptr};
   GPUMaterialFromNodeTreeResult material_from_tree = GPU_material_from_nodetree(

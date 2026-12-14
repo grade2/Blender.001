@@ -115,6 +115,8 @@ enum eGPUMaterialFlag {
 
   /* Tells the render engine the material was just compiled or updated. */
   GPU_MATFLAG_FRAME_BUFFER = (1 << 28),
+  GPU_MATFLAG_VERTEX_TOPOLOGY = (1 << 15),
+  GPU_MATFLAG_INSTANCE_STATE = (1 << 30),
   GPU_MATFLAG_UPDATED = (1 << 29),
 };
 ENUM_OPERATORS(eGPUMaterialFlag);
@@ -714,11 +716,13 @@ struct GPUFrameBufferState {
   int writers;
   int slot;
   bool valid;
+  bool is_instance;
 };
 int GPU_material_frame_buffer_register(GPUMaterial *material,
                                        StringRef name,
                                        GPUFrameBufferStateType type,
-                                       bool is_write);
+                                       bool is_write,
+                                       bool is_instance = false);
 Span<const GPUFrameBufferState> GPU_material_frame_buffers(const GPUMaterial *material);
 void GPU_material_frame_buffer_add_write(GPUMaterial *material, GPUNodeLink *link);
 

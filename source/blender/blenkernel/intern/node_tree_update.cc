@@ -1010,7 +1010,8 @@ class NodeTreeMainUpdater {
       for (const UString idname : {"ShaderNodeOutputMaterial"_ustr,
                                    "ShaderNodeOutputLight"_ustr,
                                    "ShaderNodeOutputWorld"_ustr,
-                                   "ShaderNodeOutputAOV"_ustr})
+                                   "ShaderNodeOutputAOV"_ustr,
+                                   "ShaderNodeSetFrameBuffer"_ustr})
       {
         const Span<const bNode *> nodes = ntree.nodes_by_type(idname);
         if (!nodes.is_empty()) {
@@ -1520,7 +1521,8 @@ class NodeTreeMainUpdater {
       if (ELEM(node->type_legacy,
                SH_NODE_OUTPUT_MATERIAL,
                SH_NODE_OUTPUT_WORLD,
-               SH_NODE_OUTPUT_LIGHT))
+               SH_NODE_OUTPUT_LIGHT,
+               SH_NODE_SET_FRAME_BUFFER))
       {
         for (const bNodeSocket *socket : node->input_sockets()) {
           input_ancestors[socket->index_in_all_inputs()] =
@@ -1599,6 +1601,9 @@ class NodeTreeMainUpdater {
   static const char *shader_tree_link_error(bNodeLink &link,
                                             const Span<ShaderNodeAncestorFlags> input_ancestors)
   {
+    if (link.tonode->type_legacy == SH_NODE_INSTANCE_OUTPUT_INPUT) {
+      return TIP_("Instance Count cannot be linked");
+    }
     const bNode &from_node = *link.fromnode;
     if (!is_lighting_node(from_node)) {
       return nullptr;
@@ -1844,6 +1849,19 @@ class NodeTreeMainUpdater {
       for (const bNodeSocket *socket : node->input_sockets()) {
         if (!STREQ(socket->idname, "NodeSocketVirtual")) {
           sockets.append(socket);
+        }
+      }
+    }
+    if (tree.type == NTREE_SHADER) {
+      if (const bNodeTreeZones *zones = tree.zones()) {
+        for (const bNodeTreeZone *zone : zones->root_zones) {
+          const bNode *input = zone->input_node();
+          const bNode *output = zone->output_node();
+          if (input && output && output->type_legacy == SH_NODE_INSTANCE_OUTPUT_OUTPUT) {
+            /* Instance draws consume Count even when neither output of the input node is linked. */
+            sockets.extend(input->input_sockets());
+            sockets.extend(output->input_sockets());
+          }
         }
       }
     }

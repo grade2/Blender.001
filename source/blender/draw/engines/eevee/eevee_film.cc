@@ -396,6 +396,11 @@ void Film::init(const int2 &extent, const rcti *output_rect)
     data_.extent_inv = 1.0f / float2(data_.extent);
     data_.render_extent = divide_ceil(data_.extent, int2(data_.scaling_factor));
     dlss_init(extent);
+    if (!rr_enabled_) {
+      rr_normal_roughness_tx_.free();
+      rr_diffuse_albedo_tx_.free();
+      rr_specular_albedo_tx_.free();
+    }
     /* Panoramic overscan widens each face FOV (see `Camera::sync`). */
     data_.overscan = inst_.camera.is_panoramic() ?
                          0 :
@@ -1074,7 +1079,10 @@ void Film::dlss_init(const int2 &output_extent)
 
   using gpu::TextureFormat;
   dlss_color_tx_.ensure_2d(TextureFormat::SFLOAT_16_16_16_16, history->render_extent);
-  dlss_color_sum_tx_.ensure_2d(TextureFormat::SFLOAT_32_32_32_32, history->render_extent);
+  dlss_accumulate_color_ = !viewport && inst_.sampling.sample_count() > 1;
+  /* Keep a valid image binding even when the shader does not access it. */
+  dlss_color_sum_tx_.ensure_2d(TextureFormat::SFLOAT_32_32_32_32,
+                              dlss_accumulate_color_ ? history->render_extent : int2(1));
   dlss_depth_tx_.ensure_2d(TextureFormat::SFLOAT_32, history->render_extent);
   dlss_motion_tx_.ensure_2d(TextureFormat::SFLOAT_16_16, history->render_extent);
   dlss_output_tx_.ensure_2d(TextureFormat::SFLOAT_16_16_16_16, output_extent);
@@ -1083,6 +1091,12 @@ void Film::dlss_init(const int2 &output_extent)
 void Film::rr_capture_guides(View &main_view)
 {
   if (!rr_enabled_) {
+    return;
+  }
+  /* Timed renders may stop after any sample. Keep the latest guides in that case. */
+  if (!inst_.is_viewport() && inst_.scene->eevee.time_limit <= 0.0f &&
+      inst_.sampling.sample_index() < inst_.sampling.sample_count())
+  {
     return;
   }
   using gpu::TextureFormat;
@@ -1124,6 +1138,7 @@ void Film::dlss_prepare(View &view)
   pass.bind_image("sum_color", &dlss_color_sum_tx_);
   pass.bind_image("out_color", &dlss_color_tx_);
   pass.push_constant("sample_weight", dlss_sample_weight_);
+  pass.push_constant("accumulate_color", dlss_accumulate_color_);
   pass.push_constant("linear_depth", rr_enabled_);
   pass.barrier(GPU_BARRIER_TEXTURE_FETCH | GPU_BARRIER_SHADER_IMAGE_ACCESS);
   pass.dispatch(int3(math::divide_ceil(data_.render_extent, int2(FILM_GROUP_SIZE)), 1));

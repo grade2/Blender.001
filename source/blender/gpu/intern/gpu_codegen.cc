@@ -27,6 +27,7 @@
 #include "GPU_vertex_format.hh"
 
 #include "gpu_codegen.hh"
+#include "gpu_vertex_field_graph.hh"
 #include "gpu_material_library.hh"
 #include "gpu_shader_dependency_private.hh"
 
@@ -684,9 +685,7 @@ void GPUCodegen::generate_graphs()
     output.frame_buffer = graph_serialize(GPU_NODE_TAG_FRAME_BUFFER);
   }
   for (GPUNode &node : graph.nodes) {
-    if (ELEM(StringRef(node.name), "node_material_buffer_read", "node_material_buffer_read_vector")) {
-      output.frame_buffer_read_count++;
-    }
+    output.frame_buffer_read_count += vertex_field::varying_count(node);
   }
   if (output.frame_buffer_read_count > 0) {
     output.frame_buffer_reads = graph_serialize(GPU_NODE_TAG_FRAME_BUFFER_READ);

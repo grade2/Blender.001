@@ -345,8 +345,9 @@ class ShaderNodesInliner {
     Map<NodeInContext, bNode *> final_output_nodes;
     for (const SocketInContext &socket : final_output_sockets) {
       const NodeInContext src_node = socket.owner_node();
+      const bool is_instance_output = src_node->type_legacy == SH_NODE_INSTANCE_OUTPUT_OUTPUT;
       bNode *copied_node = final_output_nodes.lookup_or_add_cb(src_node, [&]() {
-        if (params_.instance_output_node_id != 0) {
+        if (is_instance_output) {
           bNode *material_output = this->add_node("ShaderNodeOutputMaterial"_ustr);
           material_output->flag |= NODE_DO_OUTPUT;
           return material_output;
@@ -362,7 +363,7 @@ class ShaderNodesInliner {
         return copied_node;
       });
       bNodeSocket *copied_socket;
-      if (params_.instance_output_node_id != 0) {
+      if (is_instance_output) {
         const UString name = socket->index() == 0 ? "Surface"_ustr : "Displacement"_ustr;
         copied_socket = bke::node_find_socket(*copied_node, SOCK_IN, name);
       }
@@ -395,7 +396,20 @@ class ShaderNodesInliner {
       {
         return {};
       }
-      return {{nullptr, &output->input_socket(0)}, {nullptr, &output->input_socket(1)}};
+      Vector<SocketInContext> output_sockets = {{nullptr, &output->input_socket(0)},
+                                               {nullptr, &output->input_socket(1)}};
+      for (const bNode *node : src_tree_.nodes_by_type("ShaderNodeSetFrameBuffer"_ustr)) {
+        if (node->custom2 != 1 || zones->get_zone_by_node(node->identifier) != zone) {
+          continue;
+        }
+        /* The Zone link only establishes membership. Do not evaluate it as shader data. */
+        for (const bNodeSocket *socket : node->input_sockets()) {
+          if (!this->socket_is_ignored(*socket) && socket->identifier_ustr() != "Zone"_ustr) {
+            output_sockets.append({nullptr, socket});
+          }
+        }
+      }
+      return output_sockets;
     }
 
     Vector<TreeInContext> trees;
@@ -421,6 +435,18 @@ class ShaderNodesInliner {
             continue;
           }
           const bke::bNodeTreeZone *zone = zones.get_zone_by_node(node->identifier);
+          if (node->type_legacy == SH_NODE_SET_FRAME_BUFFER && node->custom2 == 1) {
+            /* Instance writes are compiled only with their own top-level Instance Output. */
+            if (tree.context || !zone || zone->parent_zone || !zone->input_node() ||
+                zone->output_node()->type_legacy != SH_NODE_INSTANCE_OUTPUT_OUTPUT)
+            {
+              this->report_error({tree.context, node},
+                                 TIP_("Instance write ignored: connect Index or Count from a "
+                                      "top-level Instance Output Input to Zone or the value chain"),
+                                 NodeWarningType::Warning);
+            }
+            continue;
+          }
           if (zone) {
             this->report_error({tree.context, node},
                                TIP_("Output node must not be in zone"),

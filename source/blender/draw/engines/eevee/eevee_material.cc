@@ -241,6 +241,12 @@ MaterialPass MaterialModule::material_pass_get(Object *ob,
       matpass.sub_pass = &shader_sub->sub(GPU_material_get_name(matpass.gpumat));
       matpass.sub_pass->material_set(
           *inst_.manager, matpass.gpumat, true, inst_.anisotropic_filtering);
+      if (pipeline_type == MAT_PIPE_FORWARD) {
+        matpass.sub_pass->push_constant(
+            "use_blended_screen_reflection",
+            inst_.raytracing.use_raytracing() &&
+                inst_.scene->eevee.ray_tracing_method == RAYTRACE_EEVEE_METHOD_SCREEN);
+      }
     }
     else {
       matpass.sub_pass = nullptr;
