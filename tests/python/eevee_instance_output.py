@@ -206,12 +206,45 @@ def check_back_faces_only(scene, material, filepath, zone_output, emission, offs
     offset_x.node.inputs[1].default_value = STEP
 
 
+def check_transparency_order(filepath):
+    scene, material = make_scene()
+    material.surface_render_method = 'BLENDED'
+    material.use_transparency_overlap = True
+    tree = material.node_tree
+    _, zone, _, _, offset_x = make_zone(tree)
+    native = next(node for node in tree.nodes if node.type == 'OUTPUT_MATERIAL')
+    # Project both surfaces onto the same pixels, with the instance behind the source.
+    offset_x.default_value = 0.0
+    offset = next(node for node in tree.nodes if node.type == 'COMBXYZ')
+    offset.inputs['Y'].default_value = 0.0
+    offset.inputs['Z'].default_value = -0.5
+    for output in (native, zone):
+        surface = output.inputs['Surface']
+        mix = tree.nodes.new('ShaderNodeMixShader')
+        mix.inputs[0].default_value = 0.5
+        tree.links.new(tree.nodes.new('ShaderNodeBsdfTransparent').outputs[0], mix.inputs[1])
+        tree.links.new(surface.links[0].from_socket, mix.inputs[2])
+        tree.links.new(mix.outputs[0], surface)
+
+    # Premultiplied source-over: 0.5 * last + 0.25 * first, alpha = 0.75.
+    original_last = (0.4375, 0.1, 0.2625, 0.75)
+    instance_last = (0.275, 0.1625, 0.3375, 0.75)
+    for order, expected in (('AUTO', instance_last), ('BEFORE_ORIGINAL', original_last),
+                            ('AFTER_ORIGINAL', instance_last), ('AUTO', instance_last)):
+        zone.transparency_order = order
+        actual = render_samples(scene, filepath)[0]
+        print(f'Blended {order}: {actual}', flush=True)
+        assert all(abs(a - b) < 0.02 for a, b in zip(actual, expected)), (order, actual, expected)
+
+
 def check_live_edits():
     scene, material = make_scene()
     tree = material.node_tree
     count, zone_output, emission, _, offset = make_zone(tree)
     assert hasattr(zone_output, 'use_back_faces_only'), 'Instance Output is missing the back-faces-only option'
     assert zone_output.use_back_faces_only is False
+    assert zone_output.use_smooth_normals is True
+    assert zone_output.transparency_order == 'AUTO'
     bpy.context.view_layer.update()
     updates = set()
 
@@ -224,12 +257,32 @@ def check_live_edits():
         bpy.context.view_layer.update()
         assert material in updates, 'Instance count edit did not update the material'
 
+        zone_output.use_back_faces_only = True
+        zone_output.use_smooth_normals = False
+        for order in ('BEFORE_ORIGINAL', 'AFTER_ORIGINAL', 'AUTO'):
+            updates.clear()
+            zone_output.transparency_order = order
+            bpy.context.view_layer.update()
+            assert zone_output.transparency_order == order
+            assert zone_output.use_back_faces_only and not zone_output.use_smooth_normals
+            assert material in updates, ('Transparency Order edit did not update the material', order)
+        zone_output.use_back_faces_only = False
+        zone_output.use_smooth_normals = True
+
         for enabled in (True, False):
             updates.clear()
             zone_output.use_back_faces_only = enabled
             bpy.context.view_layer.update()
             assert zone_output.use_back_faces_only is enabled
             assert material in updates, ('Back Faces Only edit did not update the material', enabled)
+
+        for enabled in (False, True):
+            updates.clear()
+            zone_output.use_smooth_normals = enabled
+            bpy.context.view_layer.update()
+            assert zone_output.use_smooth_normals is enabled
+            assert zone_output.use_back_faces_only is False
+            assert material in updates, ('Smooth Normals edit did not update the material', enabled)
 
         updates.clear()
         offset.default_value += 0.5
@@ -268,6 +321,7 @@ def main():
         offset_x.default_value = FIRST_INSTANCE[0] - SOURCE[0]
         check_back_faces_only(scene, material, filepath, zone_output, emission, offset_x)
         check_backfaces(scene, material, filepath, zone_output, emission, backfacing)
+        check_transparency_order(filepath)
 
 
 if __name__ == '__main__':

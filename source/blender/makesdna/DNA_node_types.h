@@ -3607,6 +3607,9 @@ struct NodeGeometryRepeatOutput {
 /** Instance Output node flags stored in bNode::custom1. */
 enum {
   SHD_INSTANCE_OUTPUT_BACK_FACES_ONLY = 1 << 0,
+  /* Neither order bit set keeps the original submission order (Auto). */
+  SHD_INSTANCE_OUTPUT_BEFORE_ORIGINAL = 1 << 1,
+  SHD_INSTANCE_OUTPUT_AFTER_ORIGINAL = 1 << 2,
 };
 
 struct NodeShaderInstanceOutputInput {

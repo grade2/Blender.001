@@ -20,6 +20,7 @@ from bpy_extras.view3d_utils import location_3d_to_region_2d
 
 bpy.context.preferences.view.show_splash = False
 result = Path(sys.argv[sys.argv.index('--') + 1])
+CURRENT = '--current' in sys.argv[sys.argv.index('--') + 2:]
 samples = {}
 GLOBAL = 'ShaderNodeVertexFieldStatistics'
 LOCAL = 'ShaderNodeVertexFieldNeighborhood'
@@ -65,6 +66,8 @@ def setup():
         assert getattr(bpy.types, node_type, None) is not None, f'{node_type} is not registered'
         field = nodes.new(node_type)
         field.buffer_name = FIELD
+        if CURRENT:
+            field.frame_source = 'CURRENT'
         for name in ('Min', 'Max', 'Mean', 'Count', 'Valid') + (('Difference Sum',) if node_type == LOCAL else ()):
             assert field.outputs[name].type == ('INT' if name == 'Count' else 'VALUE'), name
 
@@ -93,6 +96,8 @@ def setup():
                 links.new(value, write.inputs['Value'])
                 read = nodes.new('ShaderNodeReadFrameBuffer')
                 read.buffer_name = write.buffer_name
+                if CURRENT:
+                    read.frame_source = 'CURRENT'
                 read.address_mode = 'INDEX'
                 read.inputs['Index'].default_value = 0
                 value = read.outputs['Value']
@@ -163,7 +168,7 @@ def check_samples():
         for (node_type, outputs, values, _), actual in zip(CASES, samples[frame]):
             # Global is visible as soon as the source history exists. The local
             # probe reads the vertex writer's result one additional frame later.
-            valid = index % 3 >= (1 if node_type == GLOBAL else 2)
+            valid = CURRENT or index % 3 >= (1 if node_type == GLOBAL else 2)
             expected = display_rgb(outputs, values if valid else (0, 0, 0))
             assert all(abs(a - b) <= PIXEL_TOLERANCE for a, b in zip(actual, expected)), (
                 f'Frame {frame}, {node_type} {outputs}: got {actual}, expected {expected}')
@@ -188,10 +193,11 @@ def run():
             if draws >= 3:
                 rgb = read_viewport(window, area, probes, screenshot)
                 if not samples:
-                    expected = display_rgb((), ())
-                    # Allow asynchronous shader compile, but never advance the timeline
-                    # until all four materials actually render the initial state.
-                    if any(any(abs(a - b) > PIXEL_TOLERANCE for a, b in zip(color, expected)) for color in rgb):
+                    # Wait until all materials have compiled and rendered their first frame.
+                    expected = [display_rgb(outputs, values if CURRENT else (0, 0, 0))
+                                for _, outputs, values, _ in CASES]
+                    if any(any(abs(a - b) > PIXEL_TOLERANCE for a, b in zip(color, target))
+                           for color, target in zip(rgb, expected)):
                         area.tag_redraw()
                         return .06
                 samples[scene.frame_current] = rgb

@@ -106,6 +106,8 @@ set(SRC
   engines/eevee/eevee_film.cc
   engines/eevee/eevee_hizbuffer.cc
   engines/eevee/eevee_instance.cc
+  engines/eevee/eevee_instance_stencil.cc
+  engines/eevee/eevee_instance_stencil.hh
   engines/eevee/eevee_material_frame_buffer.cc
   engines/eevee/eevee_material_frame_buffer.hh
   engines/eevee/eevee_vertex_field_topology.hh

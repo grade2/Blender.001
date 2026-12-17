@@ -31,6 +31,7 @@ namespace blender::eevee {
 /* The standard material options occupy the low bits of the material UUID. */
 static constexpr int instance_output_uuid_shift = 32;
 static constexpr uint64_t instance_smooth_bit = uint64_t(1) << 11;
+static constexpr uint64_t instance_distance_bit = uint64_t(1) << 12;
 
 /* -------------------------------------------------------------------- */
 /** \name Module
@@ -1044,6 +1045,9 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
   const bool is_instance_output = (shader_uuid >> instance_output_uuid_shift) != 0;
   info.compilation_constant(gpu::shader::Type::bool_t, "use_instance_output", is_instance_output);
   info.compilation_constant(gpu::shader::Type::bool_t,
+                            "use_instance_distance",
+                            is_instance_output && (shader_uuid & instance_distance_bit) != 0);
+  info.compilation_constant(gpu::shader::Type::bool_t,
                             "use_instance_smooth",
                             is_instance_output && (shader_uuid & instance_smooth_bit) != 0);
   if (is_instance_output) {
@@ -1720,7 +1724,8 @@ GPUMaterial *ShaderModule::material_shader_get(blender::Material *blender_mat,
 
 GPUMaterial *ShaderModule::instance_output_shader_get(blender::Material *blender_mat,
                                                       int output_node_id,
-                                                      bool smooth)
+                                                      bool smooth,
+                                                      bool limit_distance)
 {
   if (blender_mat->nodetree == nullptr || output_node_id <= 0) {
     return nullptr;
@@ -1732,6 +1737,7 @@ GPUMaterial *ShaderModule::instance_output_shader_get(blender::Material *blender
                                    MAT_DISPLACEMENT_VERTEX_WITH_BUMP,
                                    to_thickness_type(blender_mat->thickness_mode)) |
                                (smooth ? instance_smooth_bit : 0) |
+                               (limit_distance ? instance_distance_bit : 0) |
                                (uint64_t(output_node_id) << instance_output_uuid_shift);
   CallbackThunk thunk = {this, nullptr};
   GPUMaterialFromNodeTreeResult material_from_tree = GPU_material_from_nodetree(

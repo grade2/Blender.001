@@ -256,6 +256,8 @@
 #define PLANAR_PROBE_DEPTH_TEX_SLOT 15
 #define PLANAR_PROBE_RADIANCE_TEX_SLOT 16
 
+/* Forward-only instance variant, mutually exclusive with GBuffer reads. */
+#define STENCIL_DEPTH_TEX_SLOT 17
 #define GBUF_CLOSURE_TEX_SLOT 17
 #define GBUF_NORMAL_TEX_SLOT 18
 #define GBUF_HEADER_TEX_SLOT 19

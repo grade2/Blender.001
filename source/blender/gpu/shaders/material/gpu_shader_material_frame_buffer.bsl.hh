@@ -47,11 +47,11 @@ void node_material_buffer_statistics(int slot, KernelGlobals &kg, ShadingData &s
   valid = count > 0 ? 1.0f : 0.0f;
 }
 [[node]]
-void node_material_buffer_neighborhood(int slot, KernelGlobals &kg, ShadingData &sd,
+void node_material_buffer_neighborhood(int slot, int read_id, KernelGlobals &kg, ShadingData &sd,
                                        float &minimum, float &maximum, float &mean,
                                        int &count, float &valid, float &difference)
 {
-  float4 record = material_buffer_neighborhood_impl(kg, sd, slot, count);
+  float4 record = material_buffer_neighborhood_impl(kg, sd, slot, read_id, count);
   minimum = record.x;
   maximum = record.y;
   mean = record.z;

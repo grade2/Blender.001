@@ -40,6 +40,7 @@ struct PipelineConstants {
   [[compilation_constant]] bool use_multi_viewport;
   [[compilation_constant]] bool use_barycentric;
   [[compilation_constant]] bool use_instance_output;
+  [[compilation_constant]] bool use_instance_distance;
   [[compilation_constant]] bool use_instance_smooth;
   [[compilation_constant]] bool use_instance_state;
   [[compilation_constant]] bool use_material_frame_buffer;

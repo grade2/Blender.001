@@ -290,7 +290,10 @@ class ShaderModule {
                                    eMaterialGeometry geometry_type,
                                    bool deferred_compilation,
                                    blender::Material *default_mat);
-  GPUMaterial *instance_output_shader_get(blender::Material *blender_mat, int output_node_id, bool smooth);
+  GPUMaterial *instance_output_shader_get(blender::Material *blender_mat,
+                                          int output_node_id,
+                                          bool smooth,
+                                          bool limit_distance);
   GPUMaterial *world_shader_get(blender::World *blender_world,
                                 bNodeTree *nodetree,
                                 eMaterialPipeline pipeline_type,

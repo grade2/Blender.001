@@ -136,9 +136,9 @@ struct FilmData {
   int samples_len;
   /** Sum of the weights of all samples in the sample table. */
   float samples_weight_total;
+  bool32_t use_dlss_resolution;
   int _pad0;
   int _pad1;
-  int _pad2;
   struct FilmSample samples[FILM_PRECOMP_SAMPLE_MAX];
 };
 

@@ -31,6 +31,7 @@ struct MaterialFrameBufferKey {
   uint32_t mesh_uid = 0;
   uint32_t material_uid = 0;
   int material_slot = 0;
+  int zone_id = 0; /* Zero is reserved for the shared vertex domain. */
   std::string buffer_name;
   int buffer_type = 0;
   uint64_t topology_fingerprint = 0;
@@ -43,6 +44,7 @@ struct MaterialFrameBufferKey {
                       key.mesh_uid,
                       key.material_uid,
                       key.material_slot,
+                      key.zone_id,
                       key.buffer_name,
                       key.buffer_type,
                       key.topology_fingerprint,
@@ -63,6 +65,7 @@ class MaterialFrameBufferHistory {
  public:
   /** Preserve the current transaction on same-frame evaluation; invalidate gaps and rewinds. */
   void begin_frame(int frame);
+  void check_zone_count(const MaterialFrameBufferKey &zone, int count);
   /** XYZ stores the payload, W stores validity. Valid until the next distinct frame. */
   const MaterialFrameBufferSnapshot *previous(const MaterialFrameBufferKey &key) const;
   /** Whether the current frame can still accept writes. */
@@ -70,7 +73,7 @@ class MaterialFrameBufferHistory {
   {
     return frame_started_ && !committed_;
   }
-  void stage(const MaterialFrameBufferKey &key, Vector<float4> values);
+  void stage(const MaterialFrameBufferKey &key, MaterialFrameBufferSnapshot snapshot);
   /** Publish the staged snapshots for the next frame, at most once per frame. */
   void commit();
   /** Drop uncommitted snapshots without changing the previous-frame view. */

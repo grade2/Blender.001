@@ -234,7 +234,9 @@ struct InstanceOutputDraw {
   int count;
   bool back_faces_only;
   bool smooth;
+  bool before_original;
   MaterialFrameBufferKey zone_key;
+  InstanceStencilSettings stencil;
   InstanceFieldBinding fields = {};
 };
 
@@ -286,15 +288,37 @@ static void collect_instance_outputs(Instance &inst,
     if (count <= 0) {
       continue;
     }
-    const bool smooth = mesh && mesh->corners_num > 0 && output->input_socket(1).is_directly_linked() &&
+    const bool use_smooth_normals = (output->custom2 & 1) == 0;
+    const bool smooth = use_smooth_normals && mesh && mesh->corners_num > 0 &&
+                        output->input_socket(1).is_directly_linked() &&
                         mesh->normals_domain() != bke::MeshNormalDomain::Face &&
                         uint64_t(mesh->corners_num) * (uint64_t(count) + 2) <=
                             std::min<uint64_t>(INT_MAX, GPU_max_storage_buffer_size() / sizeof(float4));
+    const auto mode = nodes::instance_stencil::mode(output->custom1);
+    const float distance = mode == nodes::instance_stencil::Test ? output->custom3 : 0.0f;
     GPUMaterial *gpu_material = inst.shaders.instance_output_shader_get(
-        material, output->identifier, smooth);
+        material, output->identifier, smooth, distance > 0.0f);
     if (gpu_material != nullptr && GPU_material_status(gpu_material) == GPU_MAT_SUCCESS) {
       const bool back_faces_only = (output->custom1 & SHD_INSTANCE_OUTPUT_BACK_FACES_ONLY) != 0;
-      r_draws.append({gpu_material, material_slot, count, back_faces_only, smooth, zone_key});
+      const bool before_original = (output->custom1 & SHD_INSTANCE_OUTPUT_BEFORE_ORIGINAL) &&
+                                   (GPU_material_flag_get(gpu_material, GPU_MATFLAG_TRANSPARENT) ||
+                                    GPU_material_flag_get(gpu_material, GPU_MATFLAG_HOLDOUT));
+      const InstanceStencilSettings stencil{
+          mode,
+          nodes::instance_stencil::reference(output->custom1),
+          bool(output->custom1 & nodes::instance_stencil::cull_back),
+          bool(output->custom1 & nodes::instance_stencil::isolate_root),
+          distance,
+          int(output->custom4),
+          mode == nodes::instance_stencil::Test && (output->custom2 & nodes::instance_stencil::nearest)};
+      r_draws.append({gpu_material,
+                      material_slot,
+                      count,
+                      back_faces_only,
+                      smooth,
+                      before_original && stencil.mode == nodes::instance_stencil::None,
+                      zone_key,
+                      stencil});
     }
   }
 }
@@ -325,6 +349,7 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
   }
 
   Vector<Material *, 8> synced_materials;
+  Vector<std::pair<Material *, draw::Batch *>, 4> blended_surfaces;
   Vector<InstanceOutputDraw, 2> instance_outputs;
   const Mesh *matbuf_mesh = nullptr;
   std::optional<MaterialFrameBufferTopology> matbuf_topology;
@@ -436,11 +461,24 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
                                        consumers);
     });
 
-    sync_alpha_blended_passes(ob_handle, material, [&](const MaterialPass &pass, int instance) {
-      geometry_call(pass.sub_pass, geom, ob_handle.res_handle.sub_handle(instance));
-    });
+    if (material.is_alpha_blend_transparent) {
+      /* Instance batch requests can invalidate the native batch span. */
+      blended_surfaces.append({&material, geom});
+    }
   }
 
+  const auto draw_original = [&]() {
+    for (const auto &[material, geom] : blended_surfaces) {
+      sync_alpha_blended_passes(ob_handle, *material, [&](const MaterialPass &pass, int instance) {
+        geometry_call(pass.sub_pass, geom, ob_handle.res_handle.sub_handle(instance));
+      });
+    }
+  };
+  const bool has_before = !blended_surfaces.is_empty() &&
+                          std::ranges::any_of(instance_outputs, &InstanceOutputDraw::before_original);
+  if (!has_before) {
+    draw_original();
+  }
   sync_common(ob_handle, synced_materials.as_span(), material_array.gpu_materials);
 
   if (instance_outputs.is_empty()) {
@@ -453,7 +491,7 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
       ob_handle, 0.0f, /*use_bounds=*/false);
   Vector<GPUMaterial *, 8> slot_materials(material_array.gpu_materials.size(), nullptr);
   Vector<GPUMaterial *, 8> instance_materials;
-  for (const InstanceOutputDraw &draw : instance_outputs) {
+  const auto draw_instance = [&](const InstanceOutputDraw &draw) {
     /* Mesh attributes accumulate across requests. Each request selects the right batch for this
      * shader. The native batch span is no longer needed. */
     slot_materials[draw.material_slot] = draw.gpu_material;
@@ -461,7 +499,7 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
         ob_handle.object, slot_materials);
     slot_materials[draw.material_slot] = nullptr;
     if (draw.material_slot >= batches.size() || batches[draw.material_slot] == nullptr) {
-      continue;
+      return;
     }
     draw::Batch *geometry = batches[draw.material_slot];
     instance_materials.append(draw.gpu_material);
@@ -480,7 +518,8 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
                                               prepass,
                                               pass,
                                               /*is_instance_output=*/true,
-                                              draw.back_faces_only);
+                                              draw.back_faces_only,
+                                              draw.stencil);
       if (pass != nullptr) {
         InstanceFieldBinding fields = draw.fields;
         if (GPU_material_flag_get(draw.gpu_material, GPU_MATFLAG_INSTANCE_STATE)) {
@@ -488,21 +527,38 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
           inst_.material_frame_buffer.prepare_zone(draw.zone_key, fields, *geometry,
               ResourceHandleRange(instance_handles.sub_handle(instance)), draw.count, draw.smooth);
         }
-        if (fields.material) {
-          inst_.material_frame_buffer.bind_instance(*pass, fields);
-        }
+        const ResourceHandleRange handle(instance_handles.sub_handle(instance));
         if (draw.smooth) {
-          inst_.material_frame_buffer.bind_normals(*pass, draw.gpu_material, *geometry,
-              ResourceHandleRange(instance_handles.sub_handle(instance)), fields, fans, draw.count);
+          inst_.material_frame_buffer.bind_normals(
+              *pass, draw.gpu_material, *geometry, handle, fields, fans, draw.count, prepass);
         }
-        pass->draw(geometry,
-                   draw.count,
-                   -1,
-                   -1,
-                   ResourceHandleRange(instance_handles.sub_handle(instance)),
-                   0,
-                   "instance_output_first");
+        for (PassMain::Sub *target : {prepass, pass}) {
+          if (!target) {
+            continue;
+          }
+          if (fields.material) {
+            inst_.material_frame_buffer.bind_instance(*target, fields);
+          }
+          target->draw(geometry, draw.count, -1, -1, handle, 0, "instance_output_first");
+        }
       }
+    }
+  };
+
+  /* PassSortable breaks equal object depths by sub-pass creation order. Keep the native
+   * prepass and color together, without biasing the sort key relative to other objects. */
+  if (has_before) {
+    for (const InstanceOutputDraw &draw : instance_outputs) {
+      if (draw.before_original) {
+        draw_instance(draw);
+      }
+    }
+    draw_original();
+  }
+  /* Auto retains the existing behavior, which is also the explicit After Original order. */
+  for (const InstanceOutputDraw &draw : instance_outputs) {
+    if (!has_before || !draw.before_original) {
+      draw_instance(draw);
     }
   }
   inst_.manager->extract_object_attributes(instance_handles, ob_handle, instance_materials);

@@ -870,7 +870,18 @@ class NODE_PT_active_node_properties(Panel):
         node = context.active_node
         layout.template_node_inputs(node)
         if node.bl_idname == "ShaderNodeInstanceOutputOutput":
-            layout.prop(node, "use_back_faces_only")
+            layout.prop(node, "cull_mode")
+            layout.prop(node, "use_smooth_normals")
+            layout.prop(node, "stencil_mode", text="Stencil", text_ctxt="Instance Output")
+            if node.stencil_mode == 'NONE':
+                layout.prop(node, "transparency_order")
+            else:
+                layout.prop(node, "stencil_reference", text="Reference", text_ctxt="Instance Output")
+                layout.prop(node, "use_stencil_root")
+                if node.stencil_mode == 'TEST':
+                    layout.prop(node, "use_stencil_nearest")
+                    layout.prop(node, "stencil_max_distance")
+                    layout.prop(node, "stencil_queue")
 
 
 class NODE_PT_active_node_custom_properties(rna_prop_ui.PropertyPanel, Panel):

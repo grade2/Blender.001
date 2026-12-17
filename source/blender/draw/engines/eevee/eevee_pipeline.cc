@@ -433,6 +433,7 @@ void Prepass::render(View &view,
 
 void ForwardPipeline::sync()
 {
+  instance_stencil_.sync();
   camera_forward_ = inst_.camera.forward();
   has_opaque_ = false;
   has_transparent_ = false;
@@ -563,13 +564,15 @@ void ForwardPipeline::transparent_add(const Object *ob,
                                       PassMain::Sub *&r_prepass_subpass,
                                       PassMain::Sub *&r_material_subpass,
                                       bool is_instance_output,
-                                      bool back_faces_only)
+                                      bool back_faces_only,
+                                      InstanceStencilSettings stencil)
 {
   DRWState prepass_state = DRW_STATE_WRITE_DEPTH | DRW_STATE_CLIP_CONTROL_UNIT_RANGE |
                            inst_.film.depth.test_state;
 
   /* Instance positions are evaluated here, not in the source mesh depth prepass. */
-  const bool opaque_instance = is_instance_output &&
+  const bool use_stencil = stencil.mode != nodes::instance_stencil::None;
+  const bool opaque_instance = is_instance_output && !use_stencil &&
                                !GPU_material_flag_get(gpumat, GPU_MATFLAG_TRANSPARENT) &&
                                !GPU_material_flag_get(gpumat, GPU_MATFLAG_HOLDOUT);
   DRWState material_state = DRW_STATE_WRITE_COLOR | DRW_STATE_CLIP_CONTROL_UNIT_RANGE |
@@ -578,6 +581,9 @@ void ForwardPipeline::transparent_add(const Object *ob,
 
   if (is_instance_output && back_faces_only) {
     material_state |= DRW_STATE_CULL_FRONT;
+  }
+  else if (is_instance_output && stencil.cull_back) {
+    material_state |= DRW_STATE_CULL_BACK;
   }
   else if (!is_instance_output && (blender_mat->blend_flag & MA_BL_CULL_BACKFACE)) {
     prepass_state |= DRW_STATE_CULL_BACK;
@@ -627,24 +633,44 @@ void ForwardPipeline::transparent_add(const Object *ob,
 
   /* Material */
   {
-    PassMain::Sub *pass = opaque_instance ? &opaque_ps_.sub(GPU_material_get_name(gpumat)) :
-                                            &transparent_ps_.sub(GPU_material_get_name(gpumat), sorting_value);
-    pass->state_set(material_state);
-    pass->material_set(*inst_.manager, gpumat, true, inst_.anisotropic_filtering);
-    if (bind_previous_layer && !opaque_instance) {
-      pass->bind_texture(HIZ_PREVIOUS_LAYER_TEX_SLOT, &inst_.hiz_buffer.back.ref_tx_);
-      pass->bind_texture(RADIANCE_PREVIOUS_LAYER_TEX_SLOT, &inst_.render_buffers.combined_tx);
+    const char *name = GPU_material_get_name(gpumat);
+    PassMain::Sub *pass;
+    if (use_stencil) {
+      pass = instance_stencil_.add(inst_, ob, name, stencil, back_faces_only, r_prepass_subpass);
+      if (pass == nullptr) {
+        r_material_subpass = nullptr;
+        return;
+      }
     }
-    if (has_raycast) {
-      pass->bind_texture(RAYCAST_DEPTH_TEX_SLOT, &inst_.render_buffers.raycast_depth_tx);
-      pass->bind_texture(OBJECT_ID_TEX_SLOT, &inst_.render_buffers.object_id_tx);
-      pass->bind_texture(PREPASS_NORMAL_TEX_SLOT, &inst_.render_buffers.prepass_normal_tx);
+    else {
+      pass = opaque_instance ? &opaque_ps_.sub(name) : &transparent_ps_.sub(name, sorting_value);
+      pass->state_set(material_state);
     }
-    if (has_reflection) {
-      pass->push_constant("use_blended_screen_reflection",
-                          inst_.raytracing.use_raytracing() &&
-                              inst_.scene->eevee.ray_tracing_method == RAYTRACE_EEVEE_METHOD_SCREEN);
+    const auto bind_material = [&](PassMain::Sub &target) {
+      target.material_set(*inst_.manager, gpumat, true, inst_.anisotropic_filtering);
+      if (stencil.max_distance > 0.0f) {
+        target.bind_texture(STENCIL_DEPTH_TEX_SLOT, &inst_.render_buffers.depth_tx);
+        target.push_constant("stencil_max_distance", stencil.max_distance);
+      }
+      if (bind_previous_layer && !opaque_instance) {
+        target.bind_texture(HIZ_PREVIOUS_LAYER_TEX_SLOT, &inst_.hiz_buffer.back.ref_tx_);
+        target.bind_texture(RADIANCE_PREVIOUS_LAYER_TEX_SLOT, &inst_.render_buffers.combined_tx);
+      }
+      if (has_raycast) {
+        target.bind_texture(RAYCAST_DEPTH_TEX_SLOT, &inst_.render_buffers.raycast_depth_tx);
+        target.bind_texture(OBJECT_ID_TEX_SLOT, &inst_.render_buffers.object_id_tx);
+        target.bind_texture(PREPASS_NORMAL_TEX_SLOT, &inst_.render_buffers.prepass_normal_tx);
+      }
+      if (has_reflection) {
+        target.push_constant("use_blended_screen_reflection",
+                            inst_.raytracing.use_raytracing() &&
+                                inst_.scene->eevee.ray_tracing_method == RAYTRACE_EEVEE_METHOD_SCREEN);
+      }
+    };
+    if (use_stencil && r_prepass_subpass) {
+      bind_material(*r_prepass_subpass);
     }
+    bind_material(*pass);
     r_material_subpass = pass;
   }
 }
@@ -747,6 +773,16 @@ void ForwardPipeline::render(View &view,
   }
 
   GPU_debug_group_end();
+
+  instance_stencil_.render(inst_,
+                           view,
+                           extent,
+                           depth_tx,
+                           transparent_fb,
+                           transp_buffer_.r_channel_tx,
+                           use_colored_transparency() ? transp_buffer_.g_channel_tx.gpu_texture() : nullptr,
+                           transp_buffer_.b_channel_tx,
+                           transp_buffer_.a_channel_tx);
 
   if (has_transparent_) {
     inst_.manager->submit(transparent_ps_, view);

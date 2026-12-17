@@ -36,6 +36,10 @@ static void set_declare(NodeDeclarationBuilder &b)
 {
   b.add_input<decl::Float>("Value"_ustr).default_value(0.0f);
   b.add_input<decl::Vector>("Vector"_ustr).default_value(float3(0.0f));
+  b.add_input<decl::Float>("Zone"_ustr)
+      .hide_value()
+      .description("Connect Index or Count from Instance Output Input if the value does not "
+                   "already depend on the zone. This does not change the write index");
 }
 
 static void node_update(bNodeTree *tree, bNode *node)
@@ -43,6 +47,10 @@ static void node_update(bNodeTree *tree, bNode *node)
   const NodeShaderFrameBuffer &storage = node_storage(*node);
   const bool is_vector = storage.data_type == SHD_FRAME_BUFFER_VECTOR;
   for (bNodeSocket &socket : node->inputs) {
+    if (socket.identifier_ustr() == "Zone"_ustr) {
+      bke::node_set_socket_availability(*tree, socket, node->custom2 == 1);
+      continue;
+    }
     const bool available = socket.type == SOCK_INT ?
                                storage.address_mode == SHD_FRAME_BUFFER_INDEX :
                                (socket.type == SOCK_VECTOR) == is_vector;
@@ -68,13 +76,21 @@ static void buffer_name_draw_buttons(ui::Layout &layout, bContext * /*C*/, Point
 static void node_draw_buttons(ui::Layout &layout, bContext *C, PointerRNA *ptr)
 {
   buffer_name_draw_buttons(layout, C, ptr);
+  layout.prop(ptr, "domain", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   layout.prop(ptr, "data_type", UI_ITEM_NONE, std::nullopt, ICON_NONE);
 }
 
 static void read_draw_buttons(ui::Layout &layout, bContext *C, PointerRNA *ptr)
 {
   node_draw_buttons(layout, C, ptr);
+  layout.prop(ptr, "frame_source", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   layout.prop(ptr, "address_mode", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+}
+
+static void vertex_field_draw_buttons(ui::Layout &layout, bContext *C, PointerRNA *ptr)
+{
+  buffer_name_draw_buttons(layout, C, ptr);
+  layout.prop(ptr, "frame_source", UI_ITEM_NONE, std::nullopt, ICON_NONE);
 }
 
 static GPUNodeLink *integer_input_link(const bNode &node,
@@ -90,6 +106,15 @@ static GPUNodeLink *integer_input_link(const bNode &node,
   return GPU_constant(&socket.default_value_typed<bNodeSocketValueInt>()->value);
 }
 
+static int frame_buffer_read_slot(GPUMaterial *mat, const bNode &node, GPUFrameBufferStateType type)
+{
+  const bool is_instance = node.type_legacy == SH_NODE_READ_FRAME_BUFFER && node.custom2 == 1;
+  const int slot = GPU_material_frame_buffer_register(
+      mat, node_storage(node).buffer_name, type, false, is_instance);
+  /* Encode current-frame reads below -1, leaving -1 available as the invalid slot. */
+  return node.custom1 == 1 ? -slot - 2 : slot;
+}
+
 static int read_gpu(GPUMaterial *mat,
                     bNode *node,
                     bNodeExecData * /*execdata*/,
@@ -100,7 +125,7 @@ static int read_gpu(GPUMaterial *mat,
   const bool is_vector = storage.data_type == SHD_FRAME_BUFFER_VECTOR;
   const GPUFrameBufferStateType type = is_vector ? GPUFrameBufferStateType::Vector :
                                                   GPUFrameBufferStateType::Float;
-  const int slot = GPU_material_frame_buffer_register(mat, storage.buffer_name, type, false);
+  const int slot = frame_buffer_read_slot(mat, *node, type);
   const int mode = storage.address_mode;
   const int current_index = 0;
   GPUNodeLink *index = mode == SHD_FRAME_BUFFER_INDEX ?
@@ -136,7 +161,8 @@ static int set_gpu(GPUMaterial *mat,
   const bool is_vector = storage.data_type == SHD_FRAME_BUFFER_VECTOR;
   const GPUFrameBufferStateType type = is_vector ? GPUFrameBufferStateType::Vector :
                                                   GPUFrameBufferStateType::Float;
-  const int slot = GPU_material_frame_buffer_register(mat, storage.buffer_name, type, true);
+  const int slot = GPU_material_frame_buffer_register(
+      mat, storage.buffer_name, type, true, node->custom2 == 1);
   GPUNodeLink *outlink = nullptr;
   if (!GPU_link(mat,
                 is_vector ? "node_material_buffer_write_vector" : "node_material_buffer_write",
@@ -166,6 +192,7 @@ static int vertex_info_gpu(GPUMaterial *mat,
                            GPUNodeStack *out)
 {
   GPU_material_flag_set(mat, GPU_MATFLAG_FRAME_BUFFER);
+  GPU_material_flag_set(mat, GPU_MATFLAG_VERTEX_TOPOLOGY);
   return GPU_link(mat,
                   "node_material_buffer_vertex_info",
                   GPU_kernel_globals(),
@@ -190,6 +217,7 @@ static int vertex_neighbor_gpu(GPUMaterial *mat,
                                GPUNodeStack *out)
 {
   GPU_material_flag_set(mat, GPU_MATFLAG_FRAME_BUFFER);
+  GPU_material_flag_set(mat, GPU_MATFLAG_VERTEX_TOPOLOGY);
   return GPU_link(mat,
                   "node_material_buffer_neighbor",
                   integer_input_link(*node, in, "Vertex Index"),
@@ -216,19 +244,13 @@ static void vertex_field_neighborhood_declare(NodeDeclarationBuilder &b)
   b.add_output<decl::Float>("Difference Sum"_ustr);
 }
 
-static int vertex_field_float_read_slot(GPUMaterial *mat, const bNode &node)
-{
-  return GPU_material_frame_buffer_register(
-      mat, node_storage(node).buffer_name, GPUFrameBufferStateType::Float, false);
-}
-
 static int vertex_field_statistics_gpu(GPUMaterial *mat,
                                        bNode *node,
                                        bNodeExecData * /*execdata*/,
                                        GPUNodeStack * /*in*/,
                                        GPUNodeStack *out)
 {
-  const int slot = vertex_field_float_read_slot(mat, *node);
+  const int slot = frame_buffer_read_slot(mat, *node, GPUFrameBufferStateType::Float);
   GPU_material_flag_set(mat, GPU_MATFLAG_FRAME_BUFFER);
   return GPU_link(mat,
                   "node_material_buffer_statistics",
@@ -248,11 +270,13 @@ static int vertex_field_neighborhood_gpu(GPUMaterial *mat,
                                          GPUNodeStack * /*in*/,
                                          GPUNodeStack *out)
 {
-  const int slot = vertex_field_float_read_slot(mat, *node);
+  const int slot = frame_buffer_read_slot(mat, *node, GPUFrameBufferStateType::Float);
+  const int read_id = -1;
   GPU_material_flag_set(mat, GPU_MATFLAG_FRAME_BUFFER);
   return GPU_link(mat,
                   "node_material_buffer_neighborhood",
                   GPU_constant(&slot),
+                  GPU_constant(&read_id),
                   GPU_kernel_globals(),
                   GPU_shading_data(),
                   &GPU_node_get_output(*node, out, "Min").link,
@@ -273,7 +297,7 @@ static bool node_add_ui_poll(const bContext *C)
 static void init_buffer_storage_type(bke::bNodeType &ntype)
 {
   ntype.add_ui_poll = node_add_ui_poll;
-  ntype.draw_buttons = buffer_name_draw_buttons;
+  ntype.draw_buttons = vertex_field_draw_buttons;
   ntype.initfunc = node_init;
   bke::node_type_storage(ntype,
                          "NodeShaderFrameBuffer",
@@ -296,7 +320,7 @@ void register_node_type_sh_read_frame_buffer()
   static bke::bNodeType ntype;
   sh_node_type_base(&ntype, "ShaderNodeReadFrameBuffer"_ustr, SH_NODE_READ_FRAME_BUFFER);
   ntype.ui_name = "Read Frame Buffer";
-  ntype.ui_description = "Read a named value from the previous frame, or use the initial value";
+  ntype.ui_description = "Read a named value from the selected frame, or use the initial value";
   ntype.enum_name_legacy = "READ_FRAME_BUFFER";
   ntype.nclass = NODE_CLASS_INPUT;
   ntype.declare = file_ns::read_declare;
@@ -312,7 +336,7 @@ void register_node_type_sh_set_frame_buffer()
   static bke::bNodeType ntype;
   sh_node_type_base(&ntype, "ShaderNodeSetFrameBuffer"_ustr, SH_NODE_SET_FRAME_BUFFER);
   ntype.ui_name = "Set Frame Buffer";
-  ntype.ui_description = "Store a named value at the current vertex for the next frame";
+  ntype.ui_description = "Store a named value at the current vertex or instance";
   ntype.enum_name_legacy = "SET_FRAME_BUFFER";
   ntype.nclass = NODE_CLASS_OUTPUT;
   ntype.declare = file_ns::set_declare;
@@ -359,7 +383,7 @@ void register_node_type_sh_vertex_field_statistics()
   sh_node_type_base(
       &ntype, "ShaderNodeVertexFieldStatistics"_ustr, SH_NODE_VERTEX_FIELD_STATISTICS);
   ntype.ui_name = "Vertex Field Statistics";
-  ntype.ui_description = "Summarize valid values in a named float buffer from the previous frame";
+  ntype.ui_description = "Summarize valid values in a named float buffer from the selected frame";
   ntype.enum_name_legacy = "VERTEX_FIELD_STATISTICS";
   ntype.nclass = NODE_CLASS_INPUT;
   ntype.declare = file_ns::vertex_field_statistics_declare;
@@ -376,7 +400,7 @@ void register_node_type_sh_vertex_field_neighborhood()
       &ntype, "ShaderNodeVertexFieldNeighborhood"_ustr, SH_NODE_VERTEX_FIELD_NEIGHBORHOOD);
   ntype.ui_name = "Vertex Field Neighborhood";
   ntype.ui_description =
-      "Summarize previous-frame float values at edge-connected neighbors of the current vertex";
+      "Summarize float values at edge-connected neighbors of the current vertex";
   ntype.enum_name_legacy = "VERTEX_FIELD_NEIGHBORHOOD";
   ntype.nclass = NODE_CLASS_INPUT;
   ntype.declare = file_ns::vertex_field_neighborhood_declare;

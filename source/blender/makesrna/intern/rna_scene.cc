@@ -8657,6 +8657,30 @@ static void rna_def_scene_eevee(BlenderRNA *brna)
        "Compute global illumination taking into account light bouncing off surrounding objects"},
   };
 
+  static const EnumPropertyItem dlss_quality_items[] = {
+      {SCE_EEVEE_DLSS_QUALITY, "QUALITY", 0, "Quality", "Prioritize image quality"},
+      {SCE_EEVEE_DLSS_BALANCED, "BALANCED", 0, "Balanced", "Balance image quality and performance"},
+      {SCE_EEVEE_DLSS_PERFORMANCE, "PERFORMANCE", 0, "Performance", "Prioritize performance"},
+  };
+
+  static const EnumPropertyItem transparency_noise_items[] = {
+      {SCE_EEVEE_TRANSPARENCY_HASH,
+       "HASH",
+       0,
+       "Original Hash",
+       "Use the original surface-position hash"},
+      {SCE_EEVEE_TRANSPARENCY_BLUE_NOISE,
+       "BLUE_NOISE",
+       0,
+       "Spatial Blue Noise (Experimental)",
+       "Use a fixed spatial blue noise mask"},
+      {SCE_EEVEE_TRANSPARENCY_STBN,
+       "STBN",
+       0,
+       "Spatiotemporal Blue Noise (Experimental)",
+       "Advance a spatiotemporal blue noise mask with rendering samples"},
+  };
+
   rna::StructBuilder srna = rna::add_struct(brna, "SceneEEVEE");
   srna.path_func("rna_SceneEEVEE_path")
       .label("Scene Display")
@@ -8719,6 +8743,14 @@ static void rna_def_scene_eevee(BlenderRNA *brna)
       .update(NC_SCENE | ND_RENDER_OPTIONS)
       .animatable();
 
+  srna.add_enum("transparency_dither_noise")
+      .items(transparency_noise_items)
+      .label("Transparency Dither Noise")
+      .description("Noise used for Dithered material coverage in the camera view")
+      .animatable(false)
+      .overridable_library()
+      .update(NC_SCENE | ND_RENDER_OPTIONS, "rna_Scene_render_update");
+
   srna.add_bool("use_taa_reprojection")
       .sdna("flag", SCE_EEVEE_TAA_REPROJECTION)
       .label("Viewport Denoising")
@@ -8728,6 +8760,49 @@ static void rna_def_scene_eevee(BlenderRNA *brna)
       .overridable_library()
       .update(NC_SCENE | ND_RENDER_OPTIONS)
       .animatable();
+
+  /* DLSS Super Resolution. */
+  srna.add_bool("use_dlss_viewport")
+      .sdna("flag", SCE_EEVEE_DLSS_VIEWPORT)
+      .label("DLSS")
+      .description("Use NVIDIA DLSS Super Resolution in the rendered viewport")
+      .animatable(false)
+      .overridable_library()
+      .update(NC_SCENE | ND_RENDER_OPTIONS);
+
+  srna.add_enum("dlss_viewport_quality")
+      .items(dlss_quality_items)
+      .label("DLSS Quality")
+      .description("DLSS quality mode in the rendered viewport")
+      .animatable(false)
+      .overridable_library()
+      .update(NC_SCENE | ND_RENDER_OPTIONS);
+
+  srna.add_bool("use_dlss_render")
+      .sdna("flag", SCE_EEVEE_DLSS_RENDER)
+      .label("DLSS")
+      .description("Use NVIDIA DLSS Super Resolution in final renders")
+      .animatable(false)
+      .overridable_library()
+      .update(NC_SCENE | ND_RENDER_OPTIONS);
+
+  srna.add_enum("dlss_render_quality")
+      .items(dlss_quality_items)
+      .label("DLSS Quality")
+      .description("DLSS quality mode in final renders")
+      .animatable(false)
+      .overridable_library()
+      .update(NC_SCENE | ND_RENDER_OPTIONS);
+
+  srna.add_bool("use_dlss_ray_reconstruction")
+      .sdna("use_dlss_ray_reconstruction", 0)
+      .label("Ray Reconstruction")
+      .description(
+          "Use NVIDIA DLSS Ray Reconstruction wherever DLSS is enabled "
+          "(requires a supported NVIDIA Vulkan device)")
+      .animatable(false)
+      .overridable_library()
+      .update(NC_SCENE | ND_RENDER_OPTIONS);
 
   srna.add_enum("ray_tracing_method")
       .items(ray_tracing_method_items)

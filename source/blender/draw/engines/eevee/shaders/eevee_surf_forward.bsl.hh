@@ -93,6 +93,11 @@ void instance_normal_update(ShadingData &sd, float3 source_position, bool invert
   sd.N = n;
 }
 
+struct InstanceDistance {
+  [[sampler(STENCIL_DEPTH_TEX_SLOT)]] sampler2D stencil_depth_tx;
+  [[push_constant]] float stencil_max_distance;
+};
+
 struct SurfaceForwardSettings {
   [[push_constant]] bool use_blended_screen_reflection;
 };
@@ -112,6 +117,7 @@ struct SurfaceForwardFragOut {
 void surf_forward([[resource_table]] KernelGlobals &kg,
                   [[resource_table]] PipelineConstants &pipe,
                   [[resource_table]] const SurfaceForwardSettings &settings,
+                  [[resource_table, condition(use_instance_distance)]] const InstanceDistance &limit,
                   [[resource_table]] LightEvalIterator & /*lights*/,
                   [[resource_table]] LightprobeRenderData & /*lightprobes*/,
                   [[resource_table]] LightprobePlaneRenderData & /*lightprobe_planes*/,
@@ -137,6 +143,16 @@ void surf_forward([[resource_table]] KernelGlobals &kg,
   const uint resource_id = id.resource_id<1>();
 
   const ViewMatrices view = views.get(0);
+
+  if (pipe.use_instance_distance) [[static_branch]] {
+    /* Read the original opaque depth while drawing into the private stencil attachment. */
+    float depth = texelFetch(limit.stencil_depth_tx, int2(frag_co.xy), 0).r;
+    float mask_z = view.depth_screen_to_view(reverse_z::read(depth));
+    float eye_z = view.depth_screen_to_view(reverse_z::read(frag_co.z));
+    if (abs(mask_z - eye_z) > limit.stencil_max_distance) {
+      gpu_discard_fragment();
+    }
+  }
 
   float3 barycentric_co = float3(0.0f);
   if (pipe.use_barycentric) [[static_branch]] {

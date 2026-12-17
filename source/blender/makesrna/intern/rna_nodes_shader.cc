@@ -10,6 +10,8 @@
 
 #include "BKE_node.hh"
 
+#include "NOD_instance_stencil.hh"
+
 #include "RNA_enum_types.hh"
 
 #include "UI_interface_c.hh"
@@ -218,6 +220,40 @@ static const EnumPropertyItem rna_enum_shader_vect_transform_space_items[] = {
 namespace blender {
 
 using nodes::RaycastSampleAttributeItemsAccessor;
+
+static void rna_InstanceOutput_back_faces_only_set(PointerRNA *ptr, bool value)
+{
+  bNode &node = *ptr->data_as<bNode>();
+  if (value) {
+    node.custom1 &= ~nodes::instance_stencil::cull_back;
+    node.custom1 |= SHD_INSTANCE_OUTPUT_BACK_FACES_ONLY;
+  }
+  else {
+    node.custom1 &= ~SHD_INSTANCE_OUTPUT_BACK_FACES_ONLY;
+  }
+}
+
+static int rna_InstanceOutput_queue_get(PointerRNA *ptr)
+{
+  return int(ptr->data_as<bNode>()->custom4);
+}
+
+static void rna_InstanceOutput_queue_set(PointerRNA *ptr, int value)
+{
+  ptr->data_as<bNode>()->custom4 = float(std::clamp(value, 0, 255));
+}
+
+static int rna_InstanceOutput_stencil_reference_get(PointerRNA *ptr)
+{
+  return nodes::instance_stencil::reference(ptr->data_as<bNode>()->custom1);
+}
+
+static void rna_InstanceOutput_stencil_reference_set(PointerRNA *ptr, int value)
+{
+  using namespace nodes::instance_stencil;
+  bNode &node = *ptr->data_as<bNode>();
+  node.custom1 = (node.custom1 & ~reference_mask) | (std::clamp(value, 1, 255) << reference_shift);
+}
 
 static void rna_Node_tex_image_update(Main *bmain, Scene * /*scene*/, PointerRNA *ptr)
 {
@@ -1981,6 +2017,90 @@ static void def_sh_output_aov(BlenderRNA * /*brna*/, rna::StructBuilder srna)
   srna.sdna_from("bNode", nullptr);
 }
 
+static void def_sh_frame_buffer_name(BlenderRNA * /*brna*/, rna::StructBuilder srna)
+{
+  srna.sdna_from("NodeShaderFrameBuffer", "storage");
+
+  srna.add_string("buffer_name")
+      .sdna("buffer_name")
+      .label("Buffer Name")
+      .description("Name of the shared frame buffer state")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  srna.sdna_from("bNode", nullptr);
+}
+
+static void def_sh_frame_buffer(BlenderRNA *brna, rna::StructBuilder srna)
+{
+  static const EnumPropertyItem domain_items[] = {
+      {0, "VERTEX", 0, "Vertex", "Store one value per evaluated mesh point"},
+      {1, "INSTANCE", 0, "Instance", "Store one value per instance in an Instance Output zone"},
+  };
+  static const EnumPropertyItem data_type_items[] = {
+      {SHD_FRAME_BUFFER_FLOAT, "FLOAT", 0, "Float", "Store a scalar value"},
+      {SHD_FRAME_BUFFER_VECTOR, "VECTOR", 0, "Vector", "Store a three-component vector"},
+  };
+  srna.add_enum("domain")
+      .sdna("custom2")
+      .items(domain_items)
+      .default_value(0)
+      .label("Domain")
+      .description("Elements addressed by the frame buffer")
+      .update(NC_NODE | NA_EDITED, "rna_Node_socket_update");
+
+  def_sh_frame_buffer_name(brna, srna);
+  srna.sdna_from("NodeShaderFrameBuffer", "storage");
+
+  srna.add_enum("data_type")
+      .items(data_type_items)
+      .label("Data Type")
+      .description("Type of the named frame buffer state")
+      .update(NC_NODE | NA_EDITED, "rna_Node_socket_update");
+
+  srna.sdna_from("bNode", nullptr);
+}
+
+/* Define this bNode property before binding the other properties to node storage. */
+static void def_sh_frame_source(rna::StructBuilder srna)
+{
+  static const EnumPropertyItem frame_source_items[] = {
+      {0, "PREVIOUS", 0, "Previous Frame", "Read values stored in the previous frame"},
+      {1, "CURRENT", 0, "Current Frame", "Read values written in the current frame"},
+  };
+  srna.add_enum("frame_source")
+      .sdna("custom1")
+      .items(frame_source_items)
+      .default_value(0)
+      .label("Frame Source")
+      .description("Frame to read the buffer from")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+}
+
+static void def_sh_vertex_field(BlenderRNA *brna, rna::StructBuilder srna)
+{
+  def_sh_frame_source(srna);
+  def_sh_frame_buffer_name(brna, srna);
+}
+
+static void def_sh_read_frame_buffer(BlenderRNA *brna, rna::StructBuilder srna)
+{
+  static const EnumPropertyItem address_mode_items[] = {
+      {SHD_FRAME_BUFFER_CURRENT, "CURRENT", 0, "Current", "Read the current element"},
+      {SHD_FRAME_BUFFER_INDEX, "INDEX", 0, "Index", "Read the element at the specified index"},
+  };
+  def_sh_frame_source(srna);
+  def_sh_frame_buffer(brna, srna);
+  srna.sdna_from("NodeShaderFrameBuffer", "storage");
+
+  srna.add_enum("address_mode")
+      .items(address_mode_items)
+      .label("Address Mode")
+      .description("How to select the element to read")
+      .update(NC_NODE | NA_EDITED, "rna_Node_socket_update");
+
+  srna.sdna_from("bNode", nullptr);
+}
+
 static void def_sh_combsep_color(BlenderRNA * /*brna*/, rna::StructBuilder srna)
 {
   srna.sdna_from("NodeCombSepColor", "storage");
@@ -2070,6 +2190,128 @@ static void def_sh_script(BlenderRNA * /*brna*/, rna::StructBuilder srna)
 #  endif
 }
 
+static void def_sh_instance_output(BlenderRNA * /*brna*/, rna::StructBuilder srna)
+{
+  static const EnumPropertyItem transparency_order_items[] = {
+      {0, "AUTO", 0, "Auto", "Use the default transparent draw order"},
+      {SHD_INSTANCE_OUTPUT_BEFORE_ORIGINAL,
+       "BEFORE_ORIGINAL",
+       0,
+       "Before Original",
+       "Draw transparent instances before the original object's blended surfaces"},
+      {SHD_INSTANCE_OUTPUT_AFTER_ORIGINAL,
+       "AFTER_ORIGINAL",
+       0,
+       "After Original",
+       "Draw transparent instances after the original object's blended surfaces"},
+  };
+
+  srna.add_bool("use_back_faces_only")
+      .sdna("custom1", SHD_INSTANCE_OUTPUT_BACK_FACES_ONLY)
+      .funcs(nullptr, "rna_InstanceOutput_back_faces_only_set")
+      .animatable(false)
+      .label("Back Faces Only")
+      .description("Draw only the back faces of instances")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  /* Store the opt-out so existing nodes keep smooth deformation normals. */
+  srna.add_bool("use_smooth_normals")
+      .sdna_negative("custom2", 1)
+      .animatable(false)
+      .label("Smooth Normals")
+      .description("Rebuild smooth normals after Position deformation. Disable to skip the extra "
+                   "geometry pass and use per-face deformation instead")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  srna.add_enum("transparency_order")
+      .sdna_bitflag("custom1")
+      .items(transparency_order_items)
+      .animatable(false)
+      .label("Transparency Order")
+      .description("Draw order relative to the original object for blended surfaces only. "
+                   "Opaque instances still write depth")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  static const EnumPropertyItem stencil_items[] = {
+      {nodes::instance_stencil::None, "NONE", 0, "Off", "Draw instances normally"},
+      {nodes::instance_stencil::Write,
+       "WRITE",
+       0,
+       "Write Visible Mask",
+       "Mark pixels matching the opaque scene depth without writing color or depth"},
+      {nodes::instance_stencil::Test,
+       "TEST",
+       0,
+       "Test Equal",
+       "Blend this surface over matching mask pixels, ignoring scene depth"},
+      {nodes::instance_stencil::Occlude,
+       "OCCLUDE",
+       0,
+       "Occlude Only",
+       "Block nearest-layer overlays behind this geometry without drawing its color"},
+  };
+  srna.add_enum("stencil_mode")
+      .sdna_bitflag("custom1")
+      .items(stencil_items)
+      .animatable(false)
+      .label("Stencil")
+      .description("Use a private EEVEE mask after opaque surfaces and before transparency")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  srna.add_int("stencil_reference")
+      .funcs("rna_InstanceOutput_stencil_reference_get", "rna_InstanceOutput_stencil_reference_set")
+      .range(1, 255)
+      .default_value(1)
+      .animatable(false)
+      .label("Reference")
+      .description("Use the same number for the mask and its overlay")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  static const EnumPropertyItem cull_items[] = {
+      {0, "NONE", 0, "None", "Draw both sides"},
+      {SHD_INSTANCE_OUTPUT_BACK_FACES_ONLY, "FRONT", 0, "Cull Front", "Draw only back faces"},
+      {nodes::instance_stencil::cull_back, "BACK", 0, "Cull Back", "Draw only front faces"},
+  };
+  srna.add_enum("cull_mode")
+      .sdna_bitflag("custom1")
+      .items(cull_items)
+      .animatable(false)
+      .label("Cull Mode")
+      .description("Faces to exclude from this instance pass")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  srna.add_bool("use_stencil_root")
+      .sdna("custom1", nodes::instance_stencil::isolate_root)
+      .animatable(false)
+      .label("Isolate by Root")
+      .description("Match only objects with the same top-level parent and reference. Enable on both mask and overlay")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  srna.add_bool("use_stencil_nearest")
+      .sdna("custom2", nodes::instance_stencil::nearest)
+      .animatable(false)
+      .label("Nearest Layer Only")
+      .description("Blend only the closest geometry among enabled overlays and occluders with the same mask")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  srna.add_float("stencil_max_distance")
+      .sdna("custom3")
+      .subtype(PROP_DISTANCE)
+      .range(0.0f, FLT_MAX)
+      .animatable(false)
+      .label("Max Penetration")
+      .description("Maximum view-axis distance between mask and overlay (zero is unlimited)")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  srna.add_int("stencil_queue")
+      .funcs("rna_InstanceOutput_queue_get", "rna_InstanceOutput_queue_set")
+      .range(0, 255)
+      .animatable(false)
+      .label("Overlay Queue")
+      .description("Draw lower values first, after all masks and before ordinary transparency")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+}
+
 void RNA_def_nodes_shader(BlenderRNA *brna)
 {
   const auto define = [&](const char *base_name,
@@ -2118,6 +2360,10 @@ void RNA_def_nodes_shader(BlenderRNA *brna)
   define("ShaderNode", "ShaderNodeHairInfo");
   define("ShaderNode", "ShaderNodeHoldout");
   define("ShaderNode", "ShaderNodeHueSaturation");
+  define("ShaderNode", "ShaderNodeIBLDiffuse");
+  define("ShaderNode", "ShaderNodeIBLReflection");
+  define("ShaderNode", "ShaderNodeInstanceOutputInput", def_common_zone_input);
+  define("ShaderNode", "ShaderNodeInstanceOutputOutput", def_sh_instance_output);
   define("ShaderNode", "ShaderNodeInvert");
   define("ShaderNode", "ShaderNodeLayerWeight");
   define("ShaderNode", "ShaderNodeLightAccumulation");
@@ -2146,12 +2392,14 @@ void RNA_def_nodes_shader(BlenderRNA *brna)
   define("ShaderNode", "ShaderNodePointInfo");
   define("ShaderNode", "ShaderNodeRadialTiling", def_sh_radial_tiling);
   define("ShaderNode", "ShaderNodeRaycast", def_sh_raycast);
+  define("ShaderNode", "ShaderNodeReadFrameBuffer", def_sh_read_frame_buffer);
   define("ShaderNode", "ShaderNodeRGB");
   define("ShaderNode", "ShaderNodeRGBCurve", def_rgb_curve);
   define("ShaderNode", "ShaderNodeRGBToBW");
   define("ShaderNode", "ShaderNodeScript", def_sh_script);
   define("ShaderNode", "ShaderNodeSeparateColor", def_sh_combsep_color);
   define("ShaderNode", "ShaderNodeSeparateXYZ");
+  define("ShaderNode", "ShaderNodeSetFrameBuffer", def_sh_frame_buffer);
   define("ShaderNode", "ShaderNodeShaderToRGB");
   define("ShaderNode", "ShaderNodeShadowRaycast");
   define("ShaderNode", "ShaderNodeSqueeze");
@@ -2181,6 +2429,10 @@ void RNA_def_nodes_shader(BlenderRNA *brna)
   define("ShaderNode", "ShaderNodeVectorRotate", def_sh_vector_rotate);
   define("ShaderNode", "ShaderNodeVectorTransform", def_sh_vect_transform);
   define("ShaderNode", "ShaderNodeVertexColor", def_sh_vertex_color);
+  define("ShaderNode", "ShaderNodeVertexFieldStatistics", def_sh_vertex_field);
+  define("ShaderNode", "ShaderNodeVertexFieldNeighborhood", def_sh_vertex_field);
+  define("ShaderNode", "ShaderNodeVertexInfo");
+  define("ShaderNode", "ShaderNodeVertexNeighbor");
   define("ShaderNode", "ShaderNodeVolumeAbsorption");
   define("ShaderNode", "ShaderNodeVolumeInfo");
   define("ShaderNode", "ShaderNodeVolumePrincipled");

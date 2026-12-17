@@ -41,7 +41,7 @@ struct Buffer {
   ResultPrecision precision;
   ResultStorageType storage;
   Domain domain;
-  MetaData meta_data;
+  MetaDataPtr meta_data = MetaData::create();
   ImplicitSharingPtr<ImplicitSharedValue<GArray<>>> cpu;
   ImplicitSharingPtr<ImplicitSharedValue<OwnedTexture>> gpu;
 
@@ -56,7 +56,7 @@ struct Buffer {
   explicit Buffer(const Result &result)
       : Buffer(result.type(), result.precision(), result.storage_type(), result.domain())
   {
-    meta_data = result.meta_data;
+    meta_data = result.meta_data().copy();
   }
 
   bool copy_from(const Result &result, const bool checkpoint)
@@ -124,7 +124,10 @@ struct Buffer {
       result.share_data(cpu->data.as_span().data(), domain.data_size, ImplicitSharingPtr<>(cpu));
     }
     result.domain() = domain;
-    result.meta_data = meta_data;
+    MetaData &destination = result.meta_data_for_write();
+    destination.is_non_color_data = meta_data->is_non_color_data;
+    destination.cryptomatte = meta_data->cryptomatte;
+    destination.fields = meta_data->fields;
   }
 };
 
@@ -264,7 +267,7 @@ static void checkpoint_buffer(CheckpointIO &io, Buffer &buffer, const bool use_g
   io.value(buffer.precision);
   io.value(buffer.storage);
   io.domain(buffer.domain);
-  io.metadata(buffer.meta_data);
+  io.metadata(buffer.meta_data.ensure_mutable_inplace());
   const bool single = buffer.storage == ResultStorageType::SingleValue;
   if (!io.ok || buffer.type > ResultType::Float4x4 || buffer.precision > ResultPrecision::Half ||
       (!single &&

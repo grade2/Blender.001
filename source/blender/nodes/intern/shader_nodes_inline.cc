@@ -21,6 +21,7 @@
 #include "BLI_string.hh"
 #include "BLI_string_utf8.hh"
 
+#include "NOD_instance_stencil.hh"
 #include "NOD_menu_value.hh"
 #include "NOD_multi_function.hh"
 #include "NOD_node_declaration.hh"
@@ -396,8 +397,14 @@ class ShaderNodesInliner {
       {
         return {};
       }
-      Vector<SocketInContext> output_sockets = {{nullptr, &output->input_socket(0)},
-                                               {nullptr, &output->input_socket(1)}};
+      Vector<SocketInContext> output_sockets = {{nullptr, &output->input_socket(0)}};
+      /* Mask passes need the exact mesh position. An unlinked absolute Position would
+       * otherwise move every vertex to the origin. Preserve regular instance defaults. */
+      if (instance_stencil::mode(output->custom1) == instance_stencil::None ||
+          output->input_socket(1).is_directly_linked())
+      {
+        output_sockets.append({nullptr, &output->input_socket(1)});
+      }
       for (const bNode *node : src_tree_.nodes_by_type("ShaderNodeSetFrameBuffer"_ustr)) {
         if (node->custom2 != 1 || zones->get_zone_by_node(node->identifier) != zone) {
           continue;

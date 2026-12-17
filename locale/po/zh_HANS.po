@@ -169032,3 +169032,168 @@ msgstr "读取上一帧的标量值，如果没有则使用初始值"
 msgid "Store a scalar value in the frame buffer for the next frame"
 msgstr "将标量值存入帧缓冲区，供下一帧使用"
 
+
+msgid "Instance Output Zone"
+msgstr "实例输出区"
+
+
+msgid "Instance Output"
+msgstr "实例输出"
+
+
+msgid "Instance Output Input"
+msgstr "实例输入"
+
+
+msgid "Set the instance count and provide the instance index (EEVEE only)"
+msgstr "设置实例数量并提供实例索引（仅适用于 EEVEE）"
+
+
+msgid "Set the surface and position of each instance (EEVEE only)"
+msgstr "设置每个实例的表面和位置（仅适用于 EEVEE）"
+
+
+msgid "Number of instances to draw. This input cannot be linked"
+msgstr "要绘制的实例数量。此输入不能连接到其他节点"
+
+
+msgid "Index of the current instance, starting at zero"
+msgstr "当前实例的索引，从 0 开始"
+
+
+msgid "Total number of instances"
+msgstr "实例总数"
+
+
+msgid "Absolute world-space position of the current instance"
+msgstr "当前实例在世界空间中的绝对位置"
+
+
+msgid "Cull Mode"
+msgstr "剔除模式"
+
+
+msgid "Cull Front"
+msgstr "剔除正面"
+
+
+msgid "Cull Back"
+msgstr "剔除背面"
+
+
+msgid "Draw both sides"
+msgstr "绘制正面和背面"
+
+
+msgid "Draw only back faces"
+msgstr "仅绘制背面"
+
+
+msgid "Draw only front faces"
+msgstr "仅绘制正面"
+
+
+msgid "Faces to exclude from this instance pass"
+msgstr "选择绘制实例时要剔除的面"
+
+
+msgid "Rebuild smooth normals after Position deformation. Disable to skip the extra geometry pass and use per-face deformation instead"
+msgstr "根据变形后的位置重建平滑法向。关闭后跳过额外的几何绘制，改为逐面校正法向"
+
+
+msgid "Transparency Order"
+msgstr "透明绘制顺序"
+
+
+msgid "Use the default transparent draw order"
+msgstr "使用默认的透明绘制顺序"
+
+
+msgid "Draw transparent instances before the original object's blended surfaces"
+msgstr "先绘制透明实例，再绘制原物体的混合透明表面"
+
+
+msgid "Draw transparent instances after the original object's blended surfaces"
+msgstr "先绘制原物体的混合透明表面，再绘制透明实例"
+
+
+msgid "Draw order relative to the original object for blended surfaces only. Opaque instances still write depth"
+msgstr "设置透明实例相对于原物体的绘制顺序。仅对混合透明表面生效，不透明实例仍写入深度"
+
+
+msgctxt "Instance Output"
+msgid "Stencil"
+msgstr "模板测试"
+
+
+msgctxt "Instance Output"
+msgid "Reference"
+msgstr "模板编号"
+
+
+msgid "Draw instances normally"
+msgstr "正常绘制实例，不使用模板"
+
+
+msgid "Write Visible Mask"
+msgstr "写入可见遮罩"
+
+
+msgid "Mark pixels matching the opaque scene depth without writing color or depth"
+msgstr "仅标记与场景不透明表面深度相同的像素，不写入颜色或深度"
+
+
+msgid "Test Equal"
+msgstr "编号相等时绘制"
+
+
+msgid "Blend this surface over matching mask pixels, ignoring scene depth"
+msgstr "仅在模板编号匹配的像素上混合此表面，忽略常规深度测试"
+
+
+msgid "Use a private EEVEE mask after opaque surfaces and before transparency"
+msgstr "在不透明表面绘制完成后、透明表面绘制前使用 EEVEE 独立模板遮罩"
+
+
+msgid "Use the same number for the mask and its overlay"
+msgstr "遮罩与对应的叠加层须使用相同的模板编号"
+
+
+msgid "Isolate by Root"
+msgstr "按根物体隔离"
+
+
+msgid "Match only objects with the same top-level parent and reference. Enable on both mask and overlay"
+msgstr "仅匹配顶层父物体和模板编号都相同的物体。请在遮罩和叠加层两侧同时开启"
+
+
+msgid "Max Penetration"
+msgstr "最大穿透距离"
+
+
+msgid "Maximum view-axis distance between mask and overlay (zero is unlimited)"
+msgstr "遮罩与叠加层沿相机视轴的最大深度差。设为 0 时不限制距离"
+
+
+msgid "Overlay Queue"
+msgstr "叠加队列"
+
+
+msgid "Draw lower values first, after all masks and before ordinary transparency"
+msgstr "所有遮罩写入后、普通透明表面绘制前，按队列值从小到大绘制叠加层"
+
+
+msgid "Occlude Only"
+msgstr "仅遮挡"
+
+
+msgid "Block nearest-layer overlays behind this geometry without drawing its color"
+msgstr "挡住位于此几何体后方且勾选了“仅最近层”的叠加层，不绘制自身颜色"
+
+
+msgid "Nearest Layer Only"
+msgstr "仅最近层"
+
+
+msgid "Blend only the closest geometry among enabled overlays and occluders with the same mask"
+msgstr "在同一遮罩内，仅混合勾选此项的叠加层中离相机最近且未被“仅遮挡”几何体挡住的表面"

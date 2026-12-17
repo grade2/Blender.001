@@ -17,6 +17,7 @@
 #include "DRW_render.hh"
 
 #include "eevee_defines.hh"
+#include "eevee_instance_stencil.hh"
 #include "eevee_lut.hh"
 #include "eevee_material.hh"
 #include "eevee_raytrace.hh"
@@ -212,6 +213,7 @@ class ForwardPipeline {
   }
 
   PassSortable transparent_ps_ = {"Forward.Transparent"};
+  InstanceStencil instance_stencil_;
   float3 camera_forward_;
 
   PassSimple resolve_ps_ = {"Forward.Resolve"};
@@ -256,7 +258,8 @@ class ForwardPipeline {
                        PassMain::Sub *&r_prepass_subpass,
                        PassMain::Sub *&r_material_subpass,
                        bool is_instance_output = false,
-                       bool back_faces_only = false);
+                       bool back_faces_only = false,
+                       InstanceStencilSettings stencil = {});
 
   bool use_colored_transparency() const;
 
