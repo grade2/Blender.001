@@ -117,9 +117,9 @@ class SetFrameBufferOperation : public NodeOperation {
 
   void execute() override
   {
-    Result &input = this->get_input("Value");
-    Result &output = this->get_result("Value");
-    if (output.should_compute()) {
+    Result &input = this->get_input("Value"_ustr);
+    if (this->is_result_needed("Value"_ustr)) {
+      Result &output = this->get_result("Value"_ustr);
       output.set_precision(input.precision());
       output.share_data(input);
     }
@@ -153,10 +153,10 @@ class ReadFrameBufferOperation : public NodeOperation {
 
   void execute() override
   {
-    Result &output = this->get_result("Value");
-    if (!output.should_compute()) {
+    if (!this->is_result_needed("Value"_ustr)) {
       return;
     }
+    Result &output = this->get_result("Value"_ustr);
 
     const FrameBufferStore *store = this->context().frame_buffer_store();
     const StringRef name = node_storage(this->node()).buffer_name;

@@ -397,7 +397,7 @@ class NODE_MT_shader_node_color_base(node_add_menu.NodeMenu):
 class NODE_MT_shader_node_texture_base(node_add_menu.NodeMenu):
     bl_label = "Texture"
 
-    def draw(self, _context):
+    def draw(self, context):
         layout = self.layout
 
         self.node_operator(layout, "ShaderNodeTexBrick")
@@ -407,6 +407,7 @@ class NODE_MT_shader_node_texture_base(node_add_menu.NodeMenu):
         self.node_operator(layout, "ShaderNodeTexGradient")
         self.node_operator(layout, "ShaderNodeTexIES")
         self.node_operator(layout, "ShaderNodeTexImage")
+        self.node_operator(layout, "ShaderNodeTexImage3D", poll=eevee_shader_nodes_poll(context))
         self.node_operator(layout, "ShaderNodeTexMagic")
         self.node_operator(layout, "ShaderNodeTexNoise")
         self.node_operator(layout, "ShaderNodeTexSky")

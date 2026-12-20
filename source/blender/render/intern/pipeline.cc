@@ -1474,6 +1474,7 @@ static bool do_render_compositor(Render *re, compositor::FrameBufferStore *frame
                                                             &compositor_render_context,
                                                             needed_side_effects_outputs,
                                                             false,
+                                                            nullptr,
                                                             frame_buffer_store,
                                                             history_identity,
                                                             durable_identity));

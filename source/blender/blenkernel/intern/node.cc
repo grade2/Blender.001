@@ -472,6 +472,12 @@ static void node_foreach_path(ID *id, BPathForeachPathData *bpath_data)
             BKE_bpath_foreach_path_fixed_process(bpath_data, ies->filepath);
           }
         }
+        else if (node->type_legacy == SH_NODE_TEX_IMAGE_3D) {
+          auto *tex = static_cast<NodeTexImage3D *>(node->storage);
+          if (tex->filepath[0]) {
+            BKE_bpath_foreach_path_fixed_process(bpath_data, tex->filepath);
+          }
+        }
       }
       break;
     }

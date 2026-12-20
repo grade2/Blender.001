@@ -106,6 +106,7 @@ void register_shader_nodes()
   register_node_type_sh_tex_gradient();
   register_node_type_sh_tex_ies();
   register_node_type_sh_tex_image();
+  register_node_type_sh_tex_image_3d();
   register_node_type_sh_tex_magic();
   register_node_type_sh_tex_noise();
   register_node_type_sh_tex_sky();

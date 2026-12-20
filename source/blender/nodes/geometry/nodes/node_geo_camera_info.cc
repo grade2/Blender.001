@@ -10,6 +10,7 @@
 #include "DEG_depsgraph_query.hh"
 
 #include "COM_node_operation.hh"
+#include "COM_viewport_camera.hh"
 
 #include "node_geometry_util.hh"
 
@@ -47,27 +48,29 @@ static CameraParams get_camera_parameters(const Scene &scene, const Object &came
 }
 
 /* Computes the horizontal aspect ratio and effective sensor fit of the camera. */
-static void compute_aspect_ratio_and_effective_sensor_fit(const Scene &scene,
+static void compute_aspect_ratio_and_effective_sensor_fit(const float2 resolution,
                                                           const CameraParams &camera_parameters,
                                                           float &aspect_ratio,
                                                           eCamera_SensorFit &effective_sensor_fit)
 {
-  int2 resolution;
-  BKE_render_resolution(&scene.r, false, &resolution.x, &resolution.y);
-  const float2 aspect_corrected_resolution = float2(resolution) *
-                                             float2(scene.r.xasp, scene.r.yasp);
-
-  aspect_ratio = aspect_corrected_resolution.x / aspect_corrected_resolution.y;
-  effective_sensor_fit = eCamera_SensorFit(BKE_camera_sensor_fit(
-      camera_parameters.sensor_fit, aspect_corrected_resolution.x, aspect_corrected_resolution.y));
+  aspect_ratio = resolution.x / resolution.y;
+  effective_sensor_fit = eCamera_SensorFit(
+      BKE_camera_sensor_fit(camera_parameters.sensor_fit, resolution.x, resolution.y));
 }
 
-static float2 compute_sensor_size(const Scene &scene, const CameraParams &camera_parameters)
+static float2 get_aspect_corrected_resolution(const Scene &scene)
+{
+  int2 resolution;
+  BKE_render_resolution(&scene.r, false, &resolution.x, &resolution.y);
+  return float2(resolution) * float2(scene.r.xasp, scene.r.yasp);
+}
+
+static float2 compute_sensor_size(const float2 resolution, const CameraParams &camera_parameters)
 {
   float aspect_ratio;
   eCamera_SensorFit effective_sensor_fit;
   compute_aspect_ratio_and_effective_sensor_fit(
-      scene, camera_parameters, aspect_ratio, effective_sensor_fit);
+      resolution, camera_parameters, aspect_ratio, effective_sensor_fit);
 
   const float sensor_size = BKE_camera_sensor_size(
       camera_parameters.sensor_fit, camera_parameters.sensor_x, camera_parameters.sensor_y);
@@ -78,12 +81,12 @@ static float2 compute_sensor_size(const Scene &scene, const CameraParams &camera
   return float2(sensor_size * aspect_ratio, sensor_size);
 }
 
-static float2 compute_lens_shift(const Scene &scene, const CameraParams &camera_parameters)
+static float2 compute_lens_shift(const float2 resolution, const CameraParams &camera_parameters)
 {
   float aspect_ratio;
   eCamera_SensorFit effective_sensor_fit;
   compute_aspect_ratio_and_effective_sensor_fit(
-      scene, camera_parameters, aspect_ratio, effective_sensor_fit);
+      resolution, camera_parameters, aspect_ratio, effective_sensor_fit);
 
   if (effective_sensor_fit == CAMERA_SENSOR_FIT_HOR) {
     return float2(camera_parameters.shiftx, camera_parameters.shifty * aspect_ratio);
@@ -121,8 +124,9 @@ static void node_geo_exec(GeoNodeExecParams params)
   const CameraParams camera_params = get_camera_parameters(*scene, *camera_obj);
   const float4x4 projection_matrix(camera_params.winmat);
   const float focus_distance = BKE_camera_object_dof_distance(camera_obj);
-  const float2 sensor_size = compute_sensor_size(*scene, camera_params);
-  const float2 lens_shift = compute_lens_shift(*scene, camera_params);
+  const float2 resolution = get_aspect_corrected_resolution(*scene);
+  const float2 sensor_size = compute_sensor_size(resolution, camera_params);
+  const float2 lens_shift = compute_lens_shift(resolution, camera_params);
 
   params.set_output("Projection Matrix"_ustr, projection_matrix);
   params.set_output("Focal Length"_ustr, camera_params.lens);
@@ -149,20 +153,24 @@ class CameraInfoOperation : public NodeOperation {
       return;
     }
 
-    if (camera_object->type != OB_CAMERA) {
+    const ViewportCamera *viewport = camera_object == ViewportCamera::socket_object() ?
+                                         this->context().get_viewport_camera() :
+                                         nullptr;
+    if (!viewport && camera_object->type != OB_CAMERA) {
       this->add_warning(NodeWarningType::Error, TIP_("Object is not a camera"));
       this->allocate_default_remaining_outputs();
       return;
     }
 
-    const Camera *camera = id_cast<Camera *>(camera_object->data);
-    if (!camera) {
+    if (!viewport && !id_cast<Camera *>(camera_object->data)) {
       this->allocate_default_remaining_outputs();
       return;
     }
 
     const Scene &scene = this->context().get_scene();
-    const CameraParams camera_parameters = get_camera_parameters(scene, *camera_object);
+    const CameraParams camera_parameters = viewport ? viewport->parameters :
+                                                      get_camera_parameters(scene, *camera_object);
+    const float2 resolution = viewport ? viewport->extent : get_aspect_corrected_resolution(scene);
 
     if (this->is_result_needed("Projection Matrix"_ustr)) {
       Result &projection_matrix_result = this->get_result("Projection Matrix"_ustr);
@@ -176,14 +184,14 @@ class CameraInfoOperation : public NodeOperation {
       focal_length_result.set_single_value(camera_parameters.lens);
     }
 
-    const float2 sensor_size = compute_sensor_size(scene, camera_parameters);
+    const float2 sensor_size = compute_sensor_size(resolution, camera_parameters);
     if (this->is_result_needed("Sensor"_ustr)) {
       Result &sensor_result = this->get_result("Sensor"_ustr);
       sensor_result.allocate_single_value();
       sensor_result.set_single_value(sensor_size);
     }
 
-    const float2 lens_shift = compute_lens_shift(scene, camera_parameters);
+    const float2 lens_shift = compute_lens_shift(resolution, camera_parameters);
     if (this->is_result_needed("Shift"_ustr)) {
       Result &shift_result = this->get_result("Shift"_ustr);
       shift_result.allocate_single_value();
@@ -205,7 +213,7 @@ class CameraInfoOperation : public NodeOperation {
     if (this->is_result_needed("Focus Distance"_ustr)) {
       Result &focus_distance_result = this->get_result("Focus Distance"_ustr);
       focus_distance_result.allocate_single_value();
-      const float focus_distance = BKE_camera_object_dof_distance(camera_object);
+      const float focus_distance = viewport ? 0.0f : BKE_camera_object_dof_distance(camera_object);
       focus_distance_result.set_single_value(focus_distance);
     }
 

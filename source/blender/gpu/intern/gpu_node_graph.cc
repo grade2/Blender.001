@@ -9,6 +9,7 @@
  */
 
 #include <cstdio>
+#include <string>
 #include <type_traits>
 #include <variant>
 
@@ -27,7 +28,9 @@
 #include "BKE_image.hh"
 #include "BKE_node.hh"
 #include "BKE_node_runtime.hh"
+#include "BKE_texture_3d.hh"
 
+#include "GPU_capabilities.hh"
 #include "GPU_texture.hh"
 #include "GPU_vertex_format.hh"
 
@@ -713,6 +716,68 @@ static GPULayerAttr *gpu_node_graph_add_layer_attribute(GPUNodeGraph *graph, con
   return attr;
 }
 
+struct GPUMaterialImage3D {
+  std::string path;
+  int source, columns, rows, slices;
+  std::string grid_name;
+  gpu::Texture *texture = nullptr;
+
+  ~GPUMaterialImage3D()
+  {
+    if (texture) {
+      GPU_texture_free(texture);
+    }
+  }
+};
+
+static gpu::Texture *image_3d_load(GPUMaterialImage3D &image)
+{
+  int3 size;
+  Array<float> pixels;
+  std::string error;
+  if (bke::texture_3d_load(image.path.c_str(),
+                           image.source,
+                           image.columns,
+                           image.rows,
+                           image.slices,
+                           image.grid_name.c_str(),
+                           size,
+                           pixels,
+                           error))
+  {
+    const int limit = GPU_max_texture_3d_size();
+    if (size.x > limit || size.y > limit || size.z > limit) {
+      error = "Volume exceeds the maximum 3D texture size";
+    }
+    else {
+      gpu::Texture *texture = GPU_texture_create_3d("Image Texture 3D",
+                                                    UNPACK3(size),
+                                                    1,
+                                                    gpu::TextureFormat::SFLOAT_16_16_16_16,
+                                                    GPU_TEXTURE_USAGE_SHADER_READ,
+                                                    pixels.data());
+      if (texture) {
+        return texture;
+      }
+      error = "GPU allocation failed";
+    }
+  }
+  fprintf(stderr, "Image Texture 3D: %s: %s\n", image.path.c_str(), error.c_str());
+  return GPU_texture_create_error(3, false);
+}
+
+gpu::Texture *GPU_material_image_3d_ensure(GPUMaterialImage3D &image)
+{
+  if (!image.texture) {
+    image.texture = image_3d_load(image);
+  }
+  /* Manager::hold_texture consumes a reference in addition to the material owner. */
+  if (image.texture) {
+    GPU_texture_ref(image.texture);
+  }
+  return image.texture;
+}
+
 static bool gpu_image_user_match(const GPUMaterialTexture *tex, const ImageUser *iuser)
 {
   const bool iuser_available = iuser != nullptr;
@@ -729,13 +794,21 @@ static GPUMaterialTexture *gpu_node_graph_add_texture(GPUNodeGraph *graph,
                                                       gpu::Texture **colorband,
                                                       gpu::Texture **sky,
                                                       bool is_tiled,
-                                                      GPUSamplerState sampler_state)
+                                                      GPUSamplerState sampler_state,
+                                                      const GPUMaterialImage3D *image_3d = nullptr)
 {
   /* Find existing texture. */
   int num_textures = 0;
   GPUMaterialTexture *tex = graph->textures.first();
   for (; tex; tex = tex->next) {
-    if (tex->ima == ima && tex->colorband == colorband && tex->sky == sky &&
+    const GPUMaterialImage3D *other = tex->image_3d;
+    const bool same_volume = (!other && !image_3d) ||
+                             (other && image_3d && other->path == image_3d->path &&
+                              other->source == image_3d->source &&
+                              other->columns == image_3d->columns &&
+                              other->rows == image_3d->rows && other->slices == image_3d->slices &&
+                              other->grid_name == image_3d->grid_name);
+    if (same_volume && tex->ima == ima && tex->colorband == colorband && tex->sky == sky &&
         tex->sampler_state == sampler_state && gpu_image_user_match(tex, iuser))
     {
       break;
@@ -753,6 +826,9 @@ static GPUMaterialTexture *gpu_node_graph_add_texture(GPUNodeGraph *graph,
     }
     tex->colorband = colorband;
     tex->sky = sky;
+    if (image_3d) {
+      tex->image_3d = MEM_new<GPUMaterialImage3D>(__func__, *image_3d);
+    }
     tex->sampler_state = sampler_state;
     SNPRINTF(tex->sampler_name, "samp%d", num_textures);
     if (is_tiled) {
@@ -901,6 +977,24 @@ GPUNodeLink *GPU_image(GPUMaterial *mat,
   link->link_type = GPU_NODE_LINK_IMAGE;
   link->texture = gpu_node_graph_add_texture(
       graph, ima, iuser, nullptr, nullptr, false, sampler_state);
+  return link;
+}
+
+GPUNodeLink *GPU_image_3d(GPUMaterial *mat,
+                          const char *path,
+                          int source,
+                          int columns,
+                          int rows,
+                          int slices,
+                          const char *grid_name,
+                          GPUSamplerState sampler_state)
+{
+  GPUNodeGraph *graph = gpu_material_node_graph(mat);
+  GPUMaterialImage3D image{path, source, columns, rows, slices, grid_name};
+  GPUNodeLink *link = gpu_node_link_create();
+  link->link_type = GPU_NODE_LINK_IMAGE;
+  link->texture = gpu_node_graph_add_texture(
+      graph, nullptr, nullptr, nullptr, nullptr, false, sampler_state, &image);
   return link;
 }
 
@@ -1193,6 +1287,11 @@ void gpu_node_graph_free(GPUNodeGraph *graph)
   graph->outlink_compositor.free_no_destruct();
   gpu_node_graph_free_nodes(graph);
 
+  for (GPUMaterialTexture &tex : graph->textures) {
+    if (tex.image_3d) {
+      MEM_delete(tex.image_3d);
+    }
+  }
   graph->textures.free_no_destruct();
   graph->attributes.free_no_destruct();
   GPU_uniform_attr_list_free(&graph->uniform_attrs);
@@ -1301,6 +1400,9 @@ void gpu_node_graph_prune_unused(GPUNodeGraph *graph)
   for (GPUMaterialTexture *tex = graph->textures.first(), *next = nullptr; tex; tex = next) {
     next = tex->next;
     if (tex->users == 0) {
+      if (tex->image_3d) {
+        MEM_delete(tex->image_3d);
+      }
       BLI_freelinkN(&graph->textures, tex);
     }
   }

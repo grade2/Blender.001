@@ -293,7 +293,8 @@ void GPUCodegen::generate_resources()
     }
     else {
       const char *name = info.name_buffer.append_sampler_name(tex.sampler_name);
-      info.sampler(slot++, ImageType::Float2D, name, Frequency::BATCH);
+      const ImageType type = tex.image_3d ? ImageType::Float3D : ImageType::Float2D;
+      info.sampler(slot++, type, name, Frequency::BATCH);
     }
   }
 

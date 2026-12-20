@@ -32,14 +32,15 @@ float4 closure_to_rgba(KernelGlobals &kg, ShadingData &sd, Closure /*cl*/)
 
       float3 radiance, transmittance;
       eevee::forward_lighting_eval(
-          kg, sd, kg.view.get(0), resource_id, sd.thickness, frag_co, radiance, transmittance);
+          kg, sd, kg.view.get(0), resource_id, sd.thickness, frag_co, false, radiance, transmittance);
 
       /* Reset for the next closure tree. */
       float noise = kg.util_tx.fetch(frag_co, UTIL_BLUE_NOISE_LAYER).r;
       float closure_rand = fract(noise + kg.sampling.rng_1D_get(SAMPLING_CLOSURE));
       closure_weights_reset(kg, sd, closure_rand);
 
-      if (kg.pipe.use_forward_lighting && kg.pipe.use_transparency) [[static_branch]] {
+      if (kg.pipe.use_probe_resources && kg.pipe.use_previous_layer &&
+          kg.pipe.use_transparency) [[static_branch]] {
         float3 V = -kg.view.get(0).world_incident_vector(sd.P);
         eevee::LightProbeSample samp = kg.lightprobes.load(frag_co, sd.P, sd.N, V);
         float3 radiance_behind = kg.lightprobes.spheres.spherical_sample_normalized_with_parallax(

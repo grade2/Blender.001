@@ -1141,6 +1141,65 @@ static void def_sh_tex_image(BlenderRNA *brna, rna::StructBuilder srna)
       .update("rna_Node_update");
 }
 
+static void def_sh_tex_image_3d(BlenderRNA * /*brna*/, rna::StructBuilder srna)
+{
+  static const EnumPropertyItem source_items[] = {
+      {SHD_TEX_IMAGE_3D_FILE, "FILE", 0, "File", "Read a DDS or KTX2 volume texture"},
+      {SHD_TEX_IMAGE_3D_SEQUENCE, "SEQUENCE", 0, "Image Sequence", "Stack numbered image slices"},
+      {SHD_TEX_IMAGE_3D_ATLAS, "ATLAS", 0, "Image Atlas", "Read slices from a grid of tiles"},
+      {SHD_TEX_IMAGE_3D_VDB, "VDB", 0, "OpenVDB", "Read a named grid from an OpenVDB file"},
+  };
+  static const EnumPropertyItem interpolation_items[] = {
+      {SHD_INTERP_LINEAR, "Linear", 0, "Linear", "Interpolate between neighboring voxels"},
+      {SHD_INTERP_CLOSEST, "Closest", 0, "Closest", "Sample the closest voxel"},
+  };
+  static const EnumPropertyItem extension_items[] = {
+      {SHD_IMAGE_EXTENSION_REPEAT, "REPEAT", 0, "Repeat", "Repeat the texture along all three axes"},
+      {SHD_IMAGE_EXTENSION_EXTEND, "EXTEND", 0, "Extend", "Extend the edge voxels"},
+      {SHD_IMAGE_EXTENSION_CLIP, "CLIP", 0, "Clip", "Return transparent black outside the texture"},
+  };
+
+  srna.sdna_from("NodeTexImage3D", "storage");
+  srna.add_enum("source")
+      .items(source_items)
+      .label("Source")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+  srna.add_string("filepath", PROP_FILEPATH)
+      .label("File Path")
+      .description("Volume texture, image atlas, or first image in the sequence")
+      .path_supports_blend_relative()
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+  srna.add_string("grid_name")
+      .label("Grid Name")
+      .description("OpenVDB grid to sample")
+      .update("rna_Node_update");
+  srna.add_int("columns")
+      .label("Columns")
+      .description("Number of tile columns in the atlas")
+      .range(1, 32768)
+      .update("rna_Node_update");
+  srna.add_int("rows")
+      .label("Rows")
+      .description("Number of tile rows in the atlas")
+      .range(1, 32768)
+      .update("rna_Node_update");
+  srna.add_int("slices")
+      .label("Slices")
+      .description("Number of slices in the volume")
+      .range(1, 32768)
+      .update("rna_Node_update");
+  srna.add_enum("interpolation")
+      .items(interpolation_items)
+      .label("Interpolation")
+      .update("rna_Node_update");
+  srna.add_enum("extension")
+      .items(extension_items)
+      .default_value(SHD_IMAGE_EXTENSION_EXTEND)
+      .label("Extension")
+      .translation_context(BLT_I18NCONTEXT_ID_IMAGE)
+      .update("rna_Node_update");
+}
+
 static void def_sh_tex_gradient(BlenderRNA *brna, rna::StructBuilder srna)
 {
   static const EnumPropertyItem prop_gradient_type[] = {
@@ -2413,6 +2472,7 @@ void RNA_def_nodes_shader(BlenderRNA *brna)
   define("ShaderNode", "ShaderNodeTexGradient", def_sh_tex_gradient);
   define("ShaderNode", "ShaderNodeTexIES", def_sh_tex_ies);
   define("ShaderNode", "ShaderNodeTexImage", def_sh_tex_image);
+  define("ShaderNode", "ShaderNodeTexImage3D", def_sh_tex_image_3d);
   define("ShaderNode", "ShaderNodeTexMagic", def_sh_tex_magic);
   define("ShaderNode", "ShaderNodeTexNoise", def_sh_tex_noise);
   define("ShaderNode", "ShaderNodeTexSky", def_sh_tex_sky);

@@ -11,6 +11,7 @@
  */
 
 #include "draw_model.bsl.hh"
+#include "eevee_bxdf_microfacet.bsl.hh"
 #include "eevee_colorspace_lib.bsl.hh"
 #include "eevee_light_eval.bsl.hh"
 #include "eevee_lightprobe.bsl.hh"
@@ -20,8 +21,104 @@
 #include "eevee_reverse_z_lib.bsl.hh"
 #include "eevee_subsurface_lib.bsl.hh"
 #include "gpu_shader_codegen_lib.bsl.hh"
+#include "gpu_shader_math_matrix_construct.bsl.hh"
 
 namespace eevee {
+
+float3 forward_screen_reflection(KernelGlobals &kg,
+                                 const ViewMatrices view,
+                                 const ShadingData &sd,
+                                 const float3 direction,
+                                 const float roughness,
+                                 const float3 probe_light)
+{
+  if (kg.pipe.use_previous_layer) [[static_branch]] {
+    Ray ray;
+    ray.origin = view.point_world_to_view(sd.P);
+    ray.direction = view.normal_world_to_view(direction);
+    ray.max_time = abs(view.far() - view.near());
+
+    RayTraceData trace = kg.uniforms.raytrace_buf;
+    const PreviousLayerRadiance &radiance = kg.previous_layer_radiance;
+    trace.full_resolution_inv = 1.0f / float2(textureSize(radiance.previous_layer_radiance_tx, 0));
+    const ScreenTraceHitData hit = raytrace_screen(view,
+                                                   trace,
+                                                   kg.uniforms.uniform_buf.hiz,
+                                                   kg.previous_layer_hiz.hiz_prev_tx,
+                                                   0.5f,
+                                                   roughness,
+                                                   false,
+                                                   ray);
+    if (!hit.valid || hit.hit_backface) {
+      return probe_light;
+    }
+    const float2 uv = hit.ss_hit_P.xy;
+    if (any(lessThanEqual(uv, float2(0.0f))) || any(greaterThanEqual(uv, float2(1.0f))))
+    {
+      return probe_light;
+    }
+    const float2 edge = min(uv, 1.0f - uv);
+    const float confidence = smoothstep(0.0f, 0.05f, min(edge.x, edge.y));
+    const float3 hit_light = textureLod(radiance.previous_layer_radiance_tx, uv, 0.0f).rgb;
+    return mix(probe_light, hit_light, confidence);
+  }
+  else {
+    return probe_light;
+  }
+}
+
+/* Sample the same GGX lobe for planar probes and screen-space fallback. */
+float3 forward_reflection(KernelGlobals &kg,
+                          const ViewMatrices view,
+                          const ShadingData &sd,
+                          const ClosureUndetermined cl,
+                          const float3 V,
+                          const float3 probe_light,
+                          const bool use_screen_reflection)
+{
+  if (kg.pipe.use_forward_lighting && !kg.pipe.is_occupancy_pipe) [[static_branch]] {
+    const LightprobePlaneRenderData &planes = kg.lightprobe_planes;
+    const int planar_id = planes.select_probe(sd.P, cl.N);
+    if (planar_id == -1 && !use_screen_reflection) {
+      return probe_light;
+    }
+    const float roughness = to_closure_reflection(cl).roughness;
+    float3 direction;
+    if (square(roughness) < square(BSDF_ROUGHNESS_THRESHOLD)) {
+      direction = reflect(-V, cl.N);
+    }
+    else {
+      const float2 noise = kg.util_tx.fetch(sd.frag_co.xy, UTIL_BLUE_NOISE_LAYER).rg;
+      const float2 random = fract(noise + kg.sampling.rng_2D_get(SAMPLING_RAYTRACE_U));
+      const float3x3 tangent_to_world = from_incident_vector(cl.N, V);
+      const BsdfSample ray_sample = GGX::sample_reflection(
+          sample_cylinder(random), V * tangent_to_world, square(roughness), true);
+      direction = tangent_to_world * float3(ray_sample.direction);
+    }
+    if (dot(direction, sd.Ng) <= 0.0f) {
+      return probe_light;
+    }
+
+    if (planar_id != -1) {
+      const PlanarProbeData planar = planes.probe_planar_buf[planar_id];
+      const float3 P = lightprobe::plane::parallax(planar, sd.P, direction);
+      const float4 clip = view.point_world_to_homogenous(P);
+      if (clip.w > 0.0f && all(lessThan(abs(clip.xy), float2(clip.w)))) {
+        /* The planar view is flipped vertically to preserve handedness. */
+        const float2 uv = view.ndc_to_screen(float2(clip.x, -clip.y) / clip.w);
+        const float3 coord = float3(uv, planar.layer_id);
+        if (textureLod(planes.planar_depth_tx, coord, 0.0f).r != reverse_z::read(1.0f)) {
+          return textureLod(planes.planar_radiance_tx, coord, 0.0f).rgb;
+        }
+      }
+    }
+    if (!use_screen_reflection) {
+      return probe_light;
+    }
+    return forward_screen_reflection(kg, view, sd, direction, roughness, probe_light);
+  }
+  return probe_light;
+}
 
 void forward_lighting_eval(KernelGlobals &kg,
                            const ShadingData &sd,
@@ -29,15 +126,16 @@ void forward_lighting_eval(KernelGlobals &kg,
                            uint resource_id,
                            Thickness thickness,
                            float2 frag_co,
+                           bool use_screen_reflection,
                            float3 &radiance,
                            float3 &transmittance)
 {
   const eevee::PipelineConstants &pipe = kg.pipe;
-  if (!pipe.is_occupancy_pipe && pipe.use_forward_lighting) [[static_branch]] {
+  if (pipe.use_probe_resources && !pipe.is_occupancy_pipe &&
+      pipe.use_forward_lighting) [[static_branch]] {
     LightEvalIterator &lights = kg.light_eval;
     const Uniform &uni = kg.uniforms;
     LightprobeRenderData &lightprobes = kg.lightprobes;
-    LightprobePlaneRenderData &lightprobe_planes = kg.lightprobe_planes;
     LightEvalData &srt = lights.inner;
     draw::Infos &infos = kg.infos;
 
@@ -102,45 +200,6 @@ void forward_lighting_eval(KernelGlobals &kg,
     samp.volume_irradiance = spherical_harmonics::clamp_energy(samp.volume_irradiance,
                                                                clamp_indirect_sh);
 
-    /* Planar reflection. */
-    float3 planar_probe_radiance = float3(0.0f);
-    float3 average_N = sd.Ng * 0.001f;
-    /* Disable if only rough surfaces. */
-    if (pipe.use_reflection) [[static_branch]] {
-      /* Get average normal.  */
-      for (uint i = 0u; i < 3; i++) [[unroll]] {
-        if (srt.constants.light_closure_eval_count_reflect > i) [[static_branch]] {
-          ClosureUndetermined cl = sd.closure_get_resolved(pipe, uchar(i), 1.0f);
-          average_N += cl.N * cl.weight();
-        }
-      }
-      average_N = safe_normalize(average_N);
-
-      const int planar_id = lightprobe_planes.select_probe(sd.P, average_N);
-
-      if (planar_id == -1) {
-        average_N = float3(0.0f);
-      }
-      else {
-        float3 P_reflected = lightprobe::plane::parallax(
-            lightprobe_planes.probe_planar_buf[planar_id], sd.P, average_N, V);
-
-        float2 ndc_P_reflected = view.point_world_to_ndc(P_reflected).xy;
-        /* Planar probes are rendered upside down. */
-        ndc_P_reflected.y = -ndc_P_reflected.y;
-        float2 texel = view.ndc_to_screen(ndc_P_reflected);
-
-        planar_probe_radiance =
-            textureLod(lightprobe_planes.planar_radiance_tx, float3(texel, planar_id), 0.0f).rgb;
-        /* Discard background hits. */
-        if (textureLod(lightprobe_planes.planar_depth_tx, float3(texel, planar_id), 0.0f).r ==
-            reverse_z::read(1.0f))
-        {
-          average_N = float3(0.0f);
-        }
-      }
-    }
-
     /* Combine all radiance. */
     float3 radiance_direct = float3(0.0f);
     float3 radiance_indirect = float3(0.0f);
@@ -155,9 +214,8 @@ void forward_lighting_eval(KernelGlobals &kg,
 
           if (kg.pipe.use_reflection) [[static_branch]] {
             if (cl.type == CLOSURE_BSDF_MICROFACET_GGX_REFLECTION_ID) {
-              const float blend = saturate(to_closure_reflection(cl).roughness * -10.0f + 1.0f) *
-                                  saturate(dot(average_N, cl.N) * 100.0f - 99.0f);
-              indirect_light = mix(indirect_light, planar_probe_radiance, blend);
+              indirect_light = forward_reflection(
+                  kg, view, sd, cl, V, indirect_light, use_screen_reflection);
             }
           }
 

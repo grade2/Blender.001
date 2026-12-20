@@ -61,6 +61,13 @@ void point_map_to_tube(float3 vin, float3 &vout)
 }
 
 [[node]]
+void node_tex_image_3d(float3 co, sampler3D ima, float4 &color, float &alpha)
+{
+  color = textureLod(ima, co, 0.0f);
+  alpha = color.a;
+}
+
+[[node]]
 void node_tex_image_linear(
     float3 co, sampler2D ima, KernelGlobals &kg, float4 &color, float &alpha)
 {

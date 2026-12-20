@@ -1182,6 +1182,13 @@ inline void PassBase<T>::material_set(Manager &manager,
         }
       }
     }
+    else if (tex->image_3d) {
+      gpu::Texture *texture = GPU_material_image_3d_ensure(*tex->image_3d);
+      if (texture) {
+        bind_texture(tex->sampler_name, texture, tex->sampler_state);
+        manager.hold_texture(texture);
+      }
+    }
     else if (tex->colorband) {
       /* Color Ramp */
       bind_texture(tex->sampler_name, *tex->colorband);

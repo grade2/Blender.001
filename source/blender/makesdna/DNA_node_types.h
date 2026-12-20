@@ -647,6 +647,13 @@ enum NodeGaborType : char {
   SHD_GABOR_TYPE_3D = 1,
 };
 
+enum NodeTexImage3DSource : int {
+  SHD_TEX_IMAGE_3D_FILE = 0,
+  SHD_TEX_IMAGE_3D_SEQUENCE = 1,
+  SHD_TEX_IMAGE_3D_ATLAS = 2,
+  SHD_TEX_IMAGE_3D_VDB = 3,
+};
+
 enum eNodeImage_Extension : short {
   SHD_IMAGE_EXTENSION_REPEAT = 0,
   SHD_IMAGE_EXTENSION_EXTEND = 1,
@@ -2693,6 +2700,19 @@ struct NodeTexImage {
   int interpolation = 0;
   int extension = 0;
   char _pad[4] = {};
+};
+
+struct NodeTexImage3D {
+  DNA_DEFINE_CXX_METHODS(NodeTexImage3D)
+
+  char filepath[/*FILE_MAX*/ 1024] = "";
+  char grid_name[/*MAX_NAME*/ 64] = "density";
+  int columns = 1;
+  int rows = 1;
+  int slices = 1;
+  int source = SHD_TEX_IMAGE_3D_FILE;
+  int interpolation = SHD_INTERP_LINEAR;
+  int extension = SHD_IMAGE_EXTENSION_EXTEND;
 };
 
 struct NodeTexChecker {

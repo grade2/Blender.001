@@ -29,6 +29,7 @@ namespace blender {
 
 struct GHash;
 struct GPUMaterial;
+struct GPUMaterialImage3D;
 struct GPUInput;
 struct GPUNodeLink;
 struct GPUNodeStack;
@@ -378,6 +379,7 @@ struct GPUMaterialTexture {
   bool iuser_available;
   gpu::Texture **colorband;
   gpu::Texture **sky;
+  GPUMaterialImage3D *image_3d = nullptr;
   char sampler_name[32];       /* Name of sampler in GLSL. */
   char tiled_mapping_name[32]; /* Name of tile mapping sampler in GLSL. */
   int users;
@@ -664,6 +666,15 @@ GPUNodeLink *GPU_image(GPUMaterial *mat,
                        Image *ima,
                        ImageUser *iuser,
                        GPUSamplerState sampler_state);
+GPUNodeLink *GPU_image_3d(GPUMaterial *mat,
+                          const char *path,
+                          int source,
+                          int columns,
+                          int rows,
+                          int slices,
+                          const char *grid_name,
+                          GPUSamplerState sampler_state);
+gpu::Texture *GPU_material_image_3d_ensure(GPUMaterialImage3D &image);
 void GPU_image_tiled(GPUMaterial *mat,
                      Image *ima,
                      ImageUser *iuser,

@@ -296,6 +296,7 @@ set(SRC
   intern/text.cc
   intern/text_suggestions.cc
   intern/texture.cc
+  intern/texture_3d.cc
   intern/tracking.cc
   intern/tracking_auto.cc
   intern/tracking_detect.cc
@@ -542,6 +543,7 @@ set(SRC
   BKE_text.h
   BKE_text_suggestions.h
   BKE_texture.h
+  BKE_texture_3d.hh
   BKE_toml_byte_string.hh
   BKE_tracking.hh
   BKE_type_conversions.hh
@@ -631,6 +633,7 @@ set(LIB
   PRIVATE bf::dependencies::zlib
   PRIVATE bf::dependencies::zstd
   PRIVATE bf::dependencies::freetype  # For `vfontdata_freetype.c`.
+  PRIVATE bf::dependencies::openimageio
   PRIVATE bf::dependencies::optional::fftw3
   PRIVATE bf::dependencies::optional::opensubdiv
   PRIVATE bf::dependencies::optional::audaspace

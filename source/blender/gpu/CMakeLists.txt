@@ -71,6 +71,7 @@ set(SRC
   intern/gpu_context.cc
   intern/gpu_debug.cc
   intern/gpu_binding_array.cc
+  intern/gpu_dlss.cc
   intern/gpu_framebuffer.cc
   intern/gpu_immediate.cc
   intern/gpu_immediate_util.cc
@@ -153,6 +154,7 @@ set(SRC
   GPU_context.hh
   GPU_debug.hh
   GPU_binding_array.hh
+  GPU_dlss.hh
   GPU_format.hh
   GPU_framebuffer.hh
   GPU_immediate.hh
@@ -527,6 +529,9 @@ if(WITH_VULKAN_BACKEND)
     extern_vulkan_memory_allocator
   )
 
+  if(WITH_NVIDIA_NGX)
+    list(APPEND LIB PRIVATE bf::dependencies::optional::nvidia_ngx)
+  endif()
   add_definitions(-DWITH_VULKAN_BACKEND)
 endif()
 
@@ -658,7 +663,10 @@ set(GLSL_SRC
   shaders/material/gpu_shader_material_hash_value.bsl.hh
   shaders/material/gpu_shader_material_holdout.bsl.hh
   shaders/material/gpu_shader_material_hue_sat_val.bsl.hh
+  shaders/material/gpu_shader_material_ibl.bsl.hh
   shaders/material/gpu_shader_material_implicit_defaults.bsl.hh
+  shaders/material/gpu_shader_material_instance_output.bsl.hh
+  shaders/material/gpu_shader_material_frame_buffer.bsl.hh
   shaders/material/gpu_shader_material_integer_math.bsl.hh
   shaders/material/gpu_shader_material_invert.bsl.hh
   shaders/material/gpu_shader_material_invert_rotation.bsl.hh
