@@ -19,6 +19,10 @@ class IReader;
 class ISound;
 }  // namespace aud
 
+namespace blender {
+struct bSound;
+}
+
 namespace blender::bke {
 
 struct SoundReaderCacheState;
@@ -74,6 +78,9 @@ class SoundReaderCache : NonCopyable {
   /** Acquire a reader. Returns an empty lease when reader creation returns null. */
   SoundReaderLease acquire();
 };
+
+/** Acquire a reader from the current runtime generation of this sound. */
+SoundReaderLease sound_reader_acquire(const bSound &sound);
 
 }  // namespace blender::bke
 

@@ -20,7 +20,6 @@
 
 #include "BKE_compositor.hh"
 #include "CLG_log.h"
-#include "DNA_camera_types.h"
 #include "GPU_dlss.hh"
 #include "BKE_scene.hh"
 
@@ -489,7 +488,10 @@ void Film::init(const int2 &extent, const rcti *output_rect)
                                                        EEVEE_RENDER_PASS_CRYPTOMATTE_OBJECT;
 
     data_.exposure_scale = pow2f(scene.view_settings.exposure);
-    if (enabled_passes_ & data_passes) {
+    /* DoF needs film depth even with no overlays or requested Z pass. */
+    const bool dof_depth = data_.use_dlss_resolution && inst_.depth_of_field.enabled();
+    data_.depth_id = ((enabled_passes_ & EEVEE_RENDER_PASS_DEPTH) || dof_depth) ? 0 : -1;
+    if ((enabled_passes_ & data_passes) || dof_depth) {
       enabled_categories_ |= PASS_CATEGORY_DATA;
     }
     if (enabled_passes_ & color_passes_1) {
@@ -517,8 +519,6 @@ void Film::init(const int2 &extent, const rcti *output_rect)
 
     /* Combined is in a separate buffer. */
     data_.combined_id = (enabled_passes_ & EEVEE_RENDER_PASS_COMBINED) ? 0 : -1;
-    /* Depth is in a separate buffer. */
-    data_.depth_id = (enabled_passes_ & EEVEE_RENDER_PASS_DEPTH) ? 0 : -1;
 
     data_.color_len = 0;
     data_.value_len = 0;
@@ -736,7 +736,12 @@ void Film::init_pass(PassSimple &pass, gpu::Shader *sh)
    * use image binding instead. */
   pass.bind_image("in_weight_img", &weight_tx_.current());
   pass.bind_image("out_weight_img", &weight_tx_.next());
-  pass.bind_texture("in_combined_tx", &combined_tx_.current(), filter);
+  if (&pass == &copy_ps_ && use_dlss_dof()) {
+    pass.bind_texture("in_combined_tx", dlss_output_tx_, filter);
+  }
+  else {
+    pass.bind_texture("in_combined_tx", &combined_tx_.current(), filter);
+  }
   pass.bind_image("out_combined_img", &combined_tx_.next());
   pass.bind_image("depth_img", &depth_tx_);
   pass.bind_image("color_accum_img", &color_accum_tx_);
@@ -1010,17 +1015,12 @@ void Film::dlss_init(const int2 &output_extent)
     return;
   }
 
-  const blender::Camera *camera_data =
-      (inst_.camera_eval_object && inst_.camera_eval_object->type == OB_CAMERA) ?
-          reinterpret_cast<const blender::Camera *>(inst_.camera_eval_object->data) :
-          nullptr;
   if (inst_.is_viewport_image_render || inst_.camera.is_panoramic() ||
       inst_.camera.overscan() > 0.0f || data_.offset != int2(0) ||
-      data_.extent != output_extent || (scene.r.mode & R_MBLUR) ||
-      (camera_data && (camera_data->dof.flag & CAM_DOF_ENABLED)))
+      data_.extent != output_extent || (scene.r.mode & R_MBLUR))
   {
     clear();
-    fallback("the current camera, render region, motion blur, or depth of field is unsupported");
+    fallback("the current camera, render region, or motion blur is unsupported");
     return;
   }
 
@@ -1206,10 +1206,51 @@ void Film::dlss_resolve()
   inst_.manager->submit(pass);
 }
 
+bool Film::use_dlss_dof() const
+{
+  return data_.use_dlss_resolution && data_.combined_id != -1 &&
+         inst_.depth_of_field.postfx_enabled();
+}
+
+void Film::dlss_dof()
+{
+  /* Keep unblurred film history. Reuse the idle swap-chain slot for the DoF input and
+   * write the result back into the now-consumed NGX output, including on spatial fallback. */
+  const CameraData &cam = inst_.camera.data_get();
+  View view("Film.DLSS.DoF");
+  view.sync(cam.viewmat, cam.winmat);
+  gpu::FrameBuffer *previous_fb = GPU_framebuffer_active_get();
+  TextureFromPool depth("Film.DoF.Depth");
+  depth.acquire_2d(data_.extent,
+                   gpu::TextureFormat::SFLOAT_32_DEPTH,
+                   GPU_TEXTURE_USAGE_ATTACHMENT | GPU_TEXTURE_USAGE_SHADER_READ);
+  Framebuffer fb("Film.DoF.Input");
+  fb.ensure(GPU_ATTACHMENT_TEXTURE(depth), GPU_ATTACHMENT_TEXTURE(combined_tx_.next()));
+  GPU_framebuffer_bind(fb);
+  PassSimple pass("Film.DoF.Input");
+  pass.state_set(DRW_STATE_WRITE_COLOR | DRW_STATE_WRITE_DEPTH | DRW_STATE_DEPTH_ALWAYS);
+  pass.shader_set(inst_.shaders.static_shader_get(FILM_DLSS_DOF));
+  pass.bind_texture("combined_tx", combined_tx_.current());
+  pass.bind_texture("depth_tx", depth_tx_);
+  pass.barrier(GPU_BARRIER_TEXTURE_FETCH | GPU_BARRIER_FRAMEBUFFER);
+  pass.draw_procedural(GPU_PRIM_TRIS, 1, 3);
+  pass.barrier(GPU_BARRIER_TEXTURE_FETCH);
+  inst_.manager->submit(pass, view);
+
+  gpu::Texture *input = combined_tx_.next();
+  gpu::Texture *output = dlss_output_tx_;
+  inst_.depth_of_field.render(view, &input, &output, nullptr, depth);
+  GPU_framebuffer_bind(previous_fb);
+  depth.release();
+}
+
 void Film::dlss_finish()
 {
   if (data_.use_dlss_resolution && inst_.sampling.sample_index() > 0) {
     dlss_resolve();
+    if (use_dlss_dof()) {
+      dlss_dof();
+    }
   }
 }
 
@@ -1238,6 +1279,9 @@ void Film::accumulate(View &view, gpu::Texture *combined_final_tx)
     dlss_prepare(view);
     if (inst_.is_viewport()) {
       dlss_resolve();
+      if (use_dlss_dof()) {
+        dlss_dof();
+      }
     }
   }
 
@@ -1307,7 +1351,7 @@ gpu::Texture *Film::get_pass_texture(eViewLayerEEVEEPassType pass_type, int laye
   const bool is_cryptomatte = storage_type == PASS_STORAGE_CRYPTOMATTE;
 
   Texture &accum_tx = (pass_type == EEVEE_RENDER_PASS_COMBINED) ?
-                          combined_tx_.current() :
+                          (use_dlss_dof() ? dlss_output_tx_ : combined_tx_.current()) :
                       (pass_type == EEVEE_RENDER_PASS_DEPTH) ?
                           depth_tx_ :
                       (pass_type == EEVEE_RENDER_PASS_DENOISING_DEPTH) ?

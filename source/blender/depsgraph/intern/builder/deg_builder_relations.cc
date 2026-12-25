@@ -3239,7 +3239,21 @@ void DepsgraphRelationBuilder::build_nodetree(bNodeTree *ntree)
     else if (id_type == ID_OB) {
       build_object(id_cast<Object *>(id));
       ComponentKey object_transform_key(id, NodeType::TRANSFORM);
-      add_relation(object_transform_key, ntree_output_key, "Object Transform -> Node");
+      if (bnode->is_type("ShaderNodeWorldSunDirection"_ustr)) {
+        /* Read the evaluated light transform at draw/render sync without rebuilding the shader. */
+        add_relation(object_transform_key,
+                     ntree_output_key,
+                     "World Sun Direction Transform -> Node",
+                     RELATION_FLAG_NO_FLUSH);
+      }
+      else {
+        add_relation(object_transform_key, ntree_output_key, "Object Transform -> Node");
+      }
+      if (bnode->is_type("ShaderNodeBoneInfo"_ustr) && id_cast<Object *>(id)->type == OB_ARMATURE) {
+        /* Read pose changes at draw sync without invalidating the compiled material. */
+        ComponentKey pose_key(id, NodeType::EVAL_POSE);
+        add_relation(pose_key, ntree_output_key, "Bone Info Pose -> Node", RELATION_FLAG_NO_FLUSH);
+      }
       if (object_have_geometry_component(reinterpret_cast<Object *>(id))) {
         ComponentKey object_geometry_key(id, NodeType::GEOMETRY);
         add_relation(object_geometry_key, ntree_output_key, "Object Geometry -> Node");

@@ -1846,6 +1846,7 @@ void RNA_def_nodes_geometry(BlenderRNA *brna)
   define("GeometryNode", "GeometryNodeSampleNearest");
   define("GeometryNode", "GeometryNodeSampleNearestSurface");
   define("GeometryNode", "GeometryNodeSampleSoundFrequencies");
+  define("GeometryNode", "GeometryNodeSampleSoundWaveform");
   define("GeometryNode", "GeometryNodeSampleUVSurface");
   define("GeometryNode", "GeometryNodeScaleElements");
   define("GeometryNode", "GeometryNodeScaleInstances");

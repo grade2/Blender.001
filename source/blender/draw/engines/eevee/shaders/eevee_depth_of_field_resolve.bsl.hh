@@ -24,6 +24,7 @@ struct Resources {
   [[resource_table]] draw::View views;
 
   [[specialization_constant(false)]] const bool do_debug_color;
+  [[specialization_constant(false)]] const bool output_opacity;
 
   [[sampler(0)]] sampler2DDepth depth_tx;
   [[sampler(1)]] sampler2D color_tx;
@@ -247,6 +248,10 @@ void comp_main([[resource_table]] Resources &srt,
     out_color.rgb *= float3(1.0f, 0.1f, 0.1f);
   }
 
+  if (srt.output_opacity) {
+    /* Film stores opacity, while native DoF filters transmittance. */
+    out_color.a = saturate(1.0f - out_color.a);
+  }
   imageStore(srt.out_color_img, int2(global_id.xy), out_color);
 }
 

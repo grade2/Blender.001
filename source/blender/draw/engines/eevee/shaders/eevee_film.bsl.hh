@@ -1511,6 +1511,27 @@ void dlss_prepare([[resource_table]] DLSSPrepare &res,
   imageStore(res.out_motion, texel, float4(motion, 0.0f, 0.0f));
 }
 
+struct DLSSDoF {
+  [[sampler(0)]] sampler2D combined_tx;
+  [[sampler(1)]] sampler2D depth_tx;
+};
+
+[[fragment]]
+void dlss_dof_frag([[resource_table]] DLSSDoF &res,
+                   [[out]] FilmFragOut &frag_out,
+                   [[resource_table]] const draw::View &views,
+                   [[frag_coord]] const float4 frag_co,
+                   [[frag_depth(any)]] float out_depth)
+{
+  int2 texel = int2(frag_co.xy);
+  /* Native DoF consumes transmittance and device depth, not film opacity and linear Z. */
+  frag_out.color = texelFetch(res.combined_tx, texel, 0);
+  frag_out.color.a = saturate(1.0f - frag_out.color.a);
+  float depth = texelFetch(res.depth_tx, texel, 0).r;
+  /* Unlike the viewport display pass, this depth is read back by EEVEE as reversed Z. */
+  out_depth = 1.0f - saturate(views.get(0).depth_view_to_screen(-depth));
+}
+
 struct DLSSResolve {
   [[sampler(0)]] sampler2D input_tx;
   [[image(0, read_write, SFLOAT_16_16_16_16)]] image2D combined_img;
@@ -1608,6 +1629,7 @@ template void pass_convert<ConvertCryptomatte, true>(ConvertCryptomatte &, const
 
 PipelineCompute eevee_film_dlss_prepare(eevee::film::dlss_prepare);
 PipelineCompute eevee_film_dlss_resolve(eevee::film::dlss_resolve);
+PipelineGraphic eevee_film_dlss_dof(eevee::film::fullscreen_vert, eevee::film::dlss_dof_frag);
 
 PipelineCompute eevee_film_comp(eevee::film::accumulate_comp,
                                 eevee::film::FilmConstants{

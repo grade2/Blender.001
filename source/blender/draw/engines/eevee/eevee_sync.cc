@@ -11,11 +11,11 @@
 #include <algorithm>
 #include <climits>
 #include <cstdint>
-#include <optional>
 
 #include "BKE_attribute.hh"
 #include "BKE_material.hh"
 #include "BKE_mesh.hh"
+#include "BKE_modifier.hh"
 #include "BKE_node.hh"
 #include "BKE_node_legacy_types.hh"
 #include "BKE_node_runtime.hh"
@@ -336,7 +336,18 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
     return;
   }
 
+  const ArmatureModifierData *skin = BKE_object_gpu_skinning_modifier(
+      *inst_.scene, *ob_ref.object, DEG_get_mode(inst_.depsgraph) == DAG_EVAL_RENDER);
   ObjectHandle ob_handle = sync_object(ob_ref, inst_.manager->unique_handle(ob_ref));
+  auto surface_batch = [&](draw::Batch *source) {
+    if (!skin) {
+      return source;
+    }
+    return skinning.batch(*ob_ref.object,
+                          *skin->object,
+                          DRW_object_get_data_for_drawing<Mesh>(*ob_ref.object),
+                          source);
+  };
 
   bool has_motion = inst_.velocity.step_object_sync(ob_handle);
 
@@ -352,7 +363,7 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
   Vector<std::pair<Material *, draw::Batch *>, 4> blended_surfaces;
   Vector<InstanceOutputDraw, 2> instance_outputs;
   const Mesh *matbuf_mesh = nullptr;
-  std::optional<MaterialFrameBufferTopology> matbuf_topology;
+  MaterialFrameBufferTopology *matbuf_topology = nullptr;
   if (!inst_.camera.is_panoramic() &&
       ob_handle.object->type == OB_MESH && ob_handle.object->mode == OB_MODE_OBJECT &&
       !ob_ref.is_dupli() && !ob_ref.is_range())
@@ -367,7 +378,7 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
     if (mat_geom[i] == nullptr) {
       continue;
     }
-    draw::Batch *geom = mat_geom[i];
+    draw::Batch *geom = surface_batch(mat_geom[i]);
 
     Material &material = material_array.materials[i];
     synced_materials.append(&material);
@@ -425,13 +436,9 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
 
       MaterialFrameBufferKey key;
       Span<int> corner_verts;
-      Span<int> point_corners;
       if (matbuf_mesh &&
           (!consumers.is_empty() || GPU_material_flag_get(pass.gpumat, GPU_MATFLAG_FRAME_BUFFER)))
       {
-        if (!matbuf_topology) {
-          matbuf_topology.emplace(*matbuf_mesh, int(material_array.gpu_materials.size()));
-        }
         const Object *orig_ob = DEG_get_original(ob_handle.object);
         if (orig_ob) {
           key.object_uid = orig_ob->id.session_uid;
@@ -442,22 +449,21 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
         if (const blender::Material *mat = GPU_material_get_material(pass.gpumat)) {
           key.material_uid = mat->id.session_uid;
         }
+        if (!matbuf_topology) {
+          matbuf_topology = &inst_.material_frame_buffer.topology_for(
+              key.object_uid, *matbuf_mesh, int(material_array.gpu_materials.size()));
+        }
         key.material_slot = i;
         key.topology_fingerprint = matbuf_topology->fingerprint;
         corner_verts = matbuf_mesh->corner_verts();
-        point_corners = matbuf_topology->slot_point_corners[i];
       }
       inst_.material_frame_buffer.draw(*pass.sub_pass,
                                        pass.gpumat,
                                        *geom,
                                        ob_handle.res_handle,
                                        key,
-                                       matbuf_mesh ? matbuf_mesh->verts_num : 0,
+                                       matbuf_topology,
                                        corner_verts,
-                                       point_corners,
-                                       matbuf_mesh ? matbuf_mesh->corners_num : 0,
-                                       matbuf_topology ? matbuf_topology->adjacency.as_span() : Span<int2>(),
-                                       matbuf_topology ? matbuf_topology->neighbors.as_span() : Span<int>(),
                                        consumers);
     });
 
@@ -501,7 +507,7 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
     if (draw.material_slot >= batches.size() || batches[draw.material_slot] == nullptr) {
       return;
     }
-    draw::Batch *geometry = batches[draw.material_slot];
+    draw::Batch *geometry = surface_batch(batches[draw.material_slot]);
     instance_materials.append(draw.gpu_material);
     Vector<int4> fans;
     if (draw.smooth) {

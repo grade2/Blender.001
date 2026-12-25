@@ -118,6 +118,7 @@ void DRW_view_data_reset(DRWViewData *view_data)
     texture->release();
   }
   view_data->viewport_compositor_passes.clear();
+  view_data->previous_mesh_buffers = std::move(view_data->current_mesh_buffers);
 }
 
 void DRW_view_data_free_unused(DRWViewData *view_data)

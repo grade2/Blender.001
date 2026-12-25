@@ -52,6 +52,20 @@ UniformBuf::~UniformBuf()
   MEM_SAFE_DELETE_VOID(data_);
 }
 
+void UniformBuf::update_or_defer(const Span<char> data)
+{
+  BLI_assert(size_t(data.size_in_bytes()) == size_in_bytes_);
+  if (data_) {
+    /* Replace the pending initial upload before the first bind. */
+    memcpy(data_, data.data(), size_in_bytes_);
+  }
+  else {
+    /* Submit subsequent updates before any draw using the buffer. In particular, waiting
+     * for descriptor binding can leave the first face of a Vulkan probe out of date. */
+    this->update(data.data());
+  }
+}
+
 }  // namespace gpu
 
 /** \} */
@@ -286,6 +300,7 @@ static inline void buffer_fill_from_list(void *data, ListBaseT<LinkData> *inputs
   for (LinkData &link : *inputs) {
     GPUInput *input = static_cast<GPUInput *>(link.data);
     const GPUType padded_type = get_padded_gpu_type(&link);
+    input->uniform_offset = int(offset - static_cast<char *>(data));
     gpu_constant_populate_ubo(offset, input->constant_data, input->type);
     offset += gpu_type_element_count(padded_type) * GPU_UBO_ALIGNMENT;
   }

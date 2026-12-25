@@ -14,6 +14,7 @@
 #include "DNA_world_types.h"
 
 #include "eevee_lookdev.hh"
+#include "eevee_realtime_sky.hh"
 #include "eevee_sync.hh"
 
 namespace blender {
@@ -37,12 +38,17 @@ class World {
    * Filled by #LightProbeModule and read by #LightModule.
    */
   UniformArrayBuffer<LightData, 2> sunlight = {"sunlight"};
+  RealtimeSky realtime_sky;
+
+  static float3 sun_direction(const Object &object);
 
  private:
   Instance &inst_;
 
   /* Used to detect if world change. */
   blender::World *prev_original_world = nullptr;
+  Vector<float3> surface_sun_directions_;
+  Vector<float3> volume_sun_directions_;
 
   /* Used when the scene doesn't have a world. */
   blender::World *default_world_ = nullptr;

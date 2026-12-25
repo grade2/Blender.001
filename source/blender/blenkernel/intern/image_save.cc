@@ -1596,26 +1596,28 @@ bool BKE_image_render_write(ReportList *reports,
         BKE_scene_multiview_view_filepath_get(&scene->r, filepath_basis, rv->name, filepath);
       }
 
+      bool view_ok;
       if (is_exr_rr) {
-        ok = BKE_image_render_write_exr(reports, rr, filepath, &image_format, rv->name, nullptr);
-        image_render_print_save_message(reports, filepath, ok, errno);
+        view_ok = BKE_image_render_write_exr(reports, rr, filepath, &image_format, rv->name, nullptr);
+        image_render_print_save_message(reports, filepath, view_ok, errno);
 
         /* optional preview images for exr */
-        if (ok && (image_format.flag & R_IMF_FLAG_PREVIEW_JPG)) {
-          image_format.imtype = R_IMF_IMTYPE_JPEG90;
-          image_format.depth = R_IMF_CHAN_DEPTH_8;
+        if (view_ok && (image_format.flag & R_IMF_FLAG_PREVIEW_JPG)) {
+          ImageFormatData preview_format = image_format;
+          preview_format.imtype = R_IMF_IMTYPE_JPEG90;
+          preview_format.depth = R_IMF_CHAN_DEPTH_8;
 
           if (BLI_path_extension_check(filepath, ".exr")) {
             filepath[strlen(filepath) - 4] = 0;
           }
-          BKE_image_path_ext_from_imformat_ensure(filepath, &image_format);
+          BKE_image_path_ext_from_imformat_ensure(filepath, &preview_format);
 
-          ImBuf *ibuf = RE_render_result_rect_to_ibuf(rr, &image_format, dither, view_id);
+          ImBuf *ibuf = RE_render_result_rect_to_ibuf(rr, &preview_format, dither, view_id);
           ibuf->color_mode = ImColorMode::RGB;
-          IMB_colormanagement_imbuf_for_write(ibuf, save_as_render, false, &image_format);
+          IMB_colormanagement_imbuf_for_write(ibuf, save_as_render, false, &preview_format);
 
-          ok = image_render_write_stamp_test(
-              reports, scene, rr, ibuf, filepath, &image_format, stamp);
+          view_ok = image_render_write_stamp_test(
+              reports, scene, rr, ibuf, filepath, &preview_format, stamp);
 
           IMB_freeImBuf(ibuf);
         }
@@ -1625,12 +1627,13 @@ bool BKE_image_render_write(ReportList *reports,
 
         IMB_colormanagement_imbuf_for_write(ibuf, save_as_render, false, &image_format);
 
-        ok = image_render_write_stamp_test(
+        view_ok = image_render_write_stamp_test(
             reports, scene, rr, ibuf, filepath, &image_format, stamp);
 
         /* imbuf knows which rects are not part of ibuf */
         IMB_freeImBuf(ibuf);
       }
+      ok &= view_ok;
     }
   }
   else { /* R_IMF_VIEWS_STEREO_3D */
@@ -1641,6 +1644,7 @@ bool BKE_image_render_write(ReportList *reports,
 
     if (image_format.imtype == R_IMF_IMTYPE_MULTILAYER) {
       printf("Stereo 3D not supported for MultiLayer image: %s\n", filepath);
+      ok = false;
     }
     else {
       ImBuf *ibuf_arr[3] = {nullptr};

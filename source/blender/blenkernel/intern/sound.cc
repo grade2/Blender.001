@@ -5093,6 +5093,14 @@ const Vector<float> *BKE_sound_runtime_get_waveform(const bSound *sound)
 
 namespace bke {
 
+#ifdef WITH_AUDASPACE
+SoundReaderLease sound_reader_acquire(const bSound &sound)
+{
+  const auto generation = sound_runtime_generation_get(sound);
+  return generation ? generation->reader_cache->acquire() : SoundReaderLease{};
+}
+#endif
+
 std::optional<SoundInfo> sound_info_get_cached(const bSound &sound)
 {
 #ifdef WITH_AUDASPACE

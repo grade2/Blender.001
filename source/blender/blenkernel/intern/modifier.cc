@@ -20,6 +20,7 @@
 
 #include "MEM_guardedalloc.h"
 
+#include "DNA_action_types.h"
 #include "DNA_armature_types.h"
 #include "DNA_cloth_types.h"
 #include "DNA_colorband_types.h"
@@ -47,6 +48,7 @@
 #include "BLT_translation.hh"
 
 #include "BKE_appdir.hh"
+#include "BKE_armature.hh"
 #include "BKE_editmesh.hh"
 #include "BKE_editmesh_cache.hh"
 #include "BKE_effect.h"
@@ -66,6 +68,7 @@
 #include "BKE_object.hh"
 #include "BKE_pointcache.h"
 #include "BKE_report.hh"
+#include "BKE_scene.hh"
 #include "BKE_screen.hh"
 
 /* may move these, only for BKE_modifier_path_relbase */
@@ -614,6 +617,75 @@ ModifierData *BKE_modifiers_get_virtual_modifierlist(const Object *ob,
   }
 
   return md;
+}
+
+Object *BKE_object_shader_armature(const Object *ob)
+{
+  for (const ModifierData &md : ob->modifiers) {
+    if (md.type == eModifierType_Armature) {
+      Object *rig = reinterpret_cast<const ArmatureModifierData *>(&md)->object;
+      if (rig && rig->type == OB_ARMATURE) {
+        return rig;
+      }
+    }
+  }
+  return ob->parent && ob->parent->type == OB_ARMATURE ? ob->parent : nullptr;
+}
+
+const ArmatureModifierData *BKE_object_gpu_skinning_modifier(const Scene &scene,
+                                                             const Object &ob,
+                                                             const bool use_render)
+{
+  if (ob.type != OB_MESH || ob.mode != OB_MODE_OBJECT || BKE_scene_uses_cycles(&scene) ||
+      (use_render && !BKE_scene_uses_blender_eevee(&scene)))
+  {
+    return nullptr;
+  }
+
+  const int mode = use_render ? eModifierMode_Render : eModifierMode_Realtime;
+  const ArmatureModifierData *amd = nullptr;
+  for (ModifierData &md : ob.modifiers) {
+    /* Only test other modifiers for enablement after finding an opted-in armature. */
+    if (!amd && md.type != eModifierType_Armature) {
+      continue;
+    }
+    if (!BKE_modifier_is_enabled(&scene, &md, mode)) {
+      continue;
+    }
+    amd = nullptr;
+    if (md.type == eModifierType_Armature) {
+      const auto *armature = reinterpret_cast<const ArmatureModifierData *>(&md);
+      if (armature->deformflag & ARM_DEF_GPU_SKINNING) {
+        amd = armature;
+      }
+    }
+  }
+  if (!amd || !(amd->deformflag & ARM_DEF_VGROUP) ||
+      (amd->deformflag & (ARM_DEF_ENVELOPE | ARM_DEF_QUATERNION)) || amd->multi ||
+      amd->defgrp_name[0] != '\0')
+  {
+    return nullptr;
+  }
+
+  /* Use the same input data before evaluation and at draw time, including shared edit meshes. */
+  const Mesh *mesh = BKE_object_get_pre_modified_mesh(&ob);
+  if (!mesh || BKE_object_data_is_in_editmode(&ob, &mesh->id)) {
+    return nullptr;
+  }
+  const Object &rig = *amd->object;
+  if (!rig.data || !rig.pose || (rig.pose->flag & POSE_RECALC) || BKE_object_is_in_editmode(&rig))
+  {
+    return nullptr;
+  }
+
+  /* Such weights depend on the vertex position in armature space, not just its group. */
+  bool compatible = true;
+  BKE_armature_foreach_bone(*id_cast<const bArmature *>(rig.data), [&](int, const Bone &bone) {
+    if (!(bone.flag & BONE_NO_DEFORM) && (bone.segments > 1 || (bone.flag & BONE_MULT_VG_ENV))) {
+      compatible = false;
+    }
+  });
+  return compatible ? amd : nullptr;
 }
 
 Object *BKE_modifiers_is_deformed_by_armature(Object *ob)

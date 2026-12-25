@@ -134,6 +134,10 @@ struct Render : public BaseRender {
   /* True if result has GPU textures, to quickly skip cache clear. */
   bool result_has_gpu_texture_caches = false;
 
+  /** Last completed compositor output per view of this animation, guarded by resultmutex. */
+  using PreviewBuffer = std::unique_ptr<ImBuf, void (*)(ImBuf *)>;
+  std::map<std::string, PreviewBuffer> compositor_preview;
+
   /**
    * Window size, display rect, viewplane.
    * \note Buffer width and height with percentage applied

@@ -233,7 +233,9 @@ void ShadingView::render()
 
 gpu::Texture *ShadingView::render_postfx(gpu::Texture *input_tx)
 {
-  if (!inst_.depth_of_field.postfx_enabled() && !inst_.motion_blur.postfx_enabled()) {
+  if (inst_.film.dlss_enabled() ||
+      (!inst_.depth_of_field.postfx_enabled() && !inst_.motion_blur.postfx_enabled()))
+  {
     return input_tx;
   }
   postfx_tx_.acquire_2d(extent_, gpu::TextureFormat::SFLOAT_16_16_16_16);
@@ -251,7 +253,7 @@ gpu::Texture *ShadingView::render_postfx(gpu::Texture *input_tx)
 
   /* Swapping is done internally. Actual output is set to the next input. */
   inst_.motion_blur.render(render_view_, &input_tx, &output_tx);
-  inst_.depth_of_field.render(render_view_, &input_tx, &output_tx, dof_buffer_);
+  inst_.depth_of_field.render(render_view_, &input_tx, &output_tx, &dof_buffer_);
 
   return input_tx;
 }
@@ -341,6 +343,8 @@ void ShadingView::update_view()
 
 void CaptureView::render_world()
 {
+  /* Even without a probe update, the background or world volume can need new sky LUTs. */
+  inst_.world.realtime_sky.update(*inst_.manager);
   const auto update_info = inst_.sphere_probes.world_update_info_pop();
   if (!update_info.has_value()) {
     return;

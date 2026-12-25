@@ -40,6 +40,7 @@ struct ToolSettings;
 namespace draw {
 
 struct MeshRenderData;
+struct MeshBufferReuse;
 struct DRWSubdivCache;
 struct Batch;
 
@@ -306,6 +307,8 @@ struct SortedFaceData {
  */
 struct MeshBufferCache {
   MeshBufferList buff;
+  /** A viewport may collect retired surface buffers, never live batches. */
+  std::weak_ptr<MeshBufferReuse> reuse;
 
   MeshExtractLooseGeom loose_geom;
 
@@ -393,6 +396,8 @@ struct MeshBatchCache {
   (MBC_EDITUV_FACES_STRETCH_AREA | MBC_EDITUV_FACES_STRETCH_ANGLE | MBC_EDITUV_FACES | \
    MBC_EDITUV_EDGES | MBC_EDITUV_VERTS | MBC_EDITUV_FACEDOTS | MBC_UV_FACES | \
    MBC_WIRE_LOOPS_ALL_UVS | MBC_WIRE_LOOPS_UVS | MBC_WIRE_LOOPS_EDITUVS)
+
+void mesh_buffer_cache_retire(MeshBufferCache &cache);
 
 void mesh_buffer_cache_create_requested(TaskGraph &task_graph,
                                         const Scene &scene,

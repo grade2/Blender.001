@@ -76,6 +76,7 @@ class NODE_MT_shader_node_input_base(node_add_menu.NodeMenu):
         self.node_operator(layout, "ShaderNodeAmbientOcclusion", poll=object_material_shader_nodes_poll(context))
         self.node_operator(layout, "ShaderNodeAttribute")
         self.node_operator(layout, "ShaderNodeBevel", poll=object_material_shader_nodes_poll(context))
+        self.node_operator(layout, "ShaderNodeBoneInfo", poll=object_material_eevee_shader_nodes_poll(context))
         self.node_operator_with_outputs(
             context, layout, "ShaderNodeCameraData",
             ["View Vector", "View Z Depth", "View Distance"],
@@ -161,6 +162,11 @@ class NODE_MT_shader_node_input_base(node_add_menu.NodeMenu):
             poll=object_material_shader_nodes_poll(context)
         )
         self.node_operator(layout, "ShaderNodeWireframe", poll=object_material_shader_nodes_poll(context))
+        self.node_operator(
+            layout,
+            "ShaderNodeWorldSunDirection",
+            poll=world_shader_nodes_poll(context) and eevee_shader_nodes_poll(context),
+        )
 
         self.draw_assets_for_catalog(layout, self.bl_label)
 
@@ -410,6 +416,11 @@ class NODE_MT_shader_node_texture_base(node_add_menu.NodeMenu):
         self.node_operator(layout, "ShaderNodeTexImage3D", poll=eevee_shader_nodes_poll(context))
         self.node_operator(layout, "ShaderNodeTexMagic")
         self.node_operator(layout, "ShaderNodeTexNoise")
+        self.node_operator(
+            layout,
+            "ShaderNodeTexRealtimeSky",
+            poll=world_shader_nodes_poll(context) and eevee_shader_nodes_poll(context),
+        )
         self.node_operator(layout, "ShaderNodeTexSky")
         self.node_operator(layout, "ShaderNodeTexVoronoi")
         self.node_operator(layout, "ShaderNodeTexWave")

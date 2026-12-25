@@ -120,6 +120,7 @@
 #include "gpu_shader_material_random_value.bsl.hh"             /* IWYU pragma: export */
 #include "gpu_shader_material_ray_portal.bsl.hh"               /* IWYU pragma: export */
 #include "gpu_shader_material_raycast.bsl.hh"                  /* IWYU pragma: export */
+#include "gpu_shader_material_realtime_sky.bsl.hh"             /* IWYU pragma: export */
 #include "gpu_shader_material_refraction.bsl.hh"               /* IWYU pragma: export */
 #include "gpu_shader_material_repeat_zone.bsl.hh"              /* IWYU pragma: export */
 #include "gpu_shader_material_rgb_to_bw.bsl.hh"                /* IWYU pragma: export */
@@ -168,6 +169,7 @@
 #include "gpu_shader_material_voronoi.bsl.hh"                  /* IWYU pragma: export */
 #include "gpu_shader_material_wavelength.bsl.hh"               /* IWYU pragma: export */
 #include "gpu_shader_material_wireframe.bsl.hh"                /* IWYU pragma: export */
+#include "gpu_shader_material_world_sun_direction.bsl.hh"      /* IWYU pragma: export */
 // #include "gpu_shader_material_geometry.bsl.hh"                 /* IWYU pragma: export */
 
 void main() {}

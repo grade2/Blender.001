@@ -122,6 +122,8 @@ class Film {
   void dlss_init(const int2 &output_extent);
   void dlss_prepare(View &view);
   void dlss_resolve();
+  bool use_dlss_dof() const;
+  void dlss_dof();
 
   PassSimple accumulate_ps_ = {"Film.Accumulate"};
   PassSimple copy_ps_ = {"Film.Copy"};

@@ -288,6 +288,7 @@ set(SRC
   intern/softbody.cc
   intern/sound.cc
   intern/sound_reader_cache.cc
+  intern/sound_waveform.cc
   intern/speaker.cc
   intern/studiolight.cc
   intern/subdiv.cc
@@ -546,6 +547,7 @@ set(SRC
   BKE_sound.hh
   BKE_sound_sample.hh
   BKE_sound_types.hh
+  BKE_sound_waveform.hh
   BKE_speaker.hh
   BKE_studiolight.h
   BKE_subdiv.hh

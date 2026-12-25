@@ -2370,8 +2370,11 @@ class ShaderNodesInliner {
 
     /* Clear the parent frame pointer, because it does not exist in the destination tree. */
     copied_node.parent = nullptr;
-    /* Socket declarations are used to find default input types. */
-    bke::node_declaration_ensure(dst_tree_, copied_node);
+    /* Declaring a repeat input before its output ID is remapped would remove its dynamic
+     * sockets and invalidate socket_map. These inputs only use ordinary default values. */
+    if (!node.is_type("GeometryNodeRepeatInput"_ustr)) {
+      bke::node_declaration_ensure(dst_tree_, copied_node);
+    }
 
     /* Setup input sockets for the copied node. */
     for (const bNodeSocket *src_input_socket : node.input_sockets()) {
@@ -2716,6 +2719,7 @@ class ShaderNodesInliner {
       }
       int &output_id = zone_type->get_corresponding_output_id(*copied_zone.input_node);
       output_id = copied_zone.output_node->identifier;
+      bke::node_declaration_ensure(dst_tree_, *copied_zone.input_node);
     }
   }
 

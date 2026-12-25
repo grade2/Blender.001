@@ -976,6 +976,25 @@ endif()
 # RENDER TESTS
 # ------------------------------------------------------------------------------
 
+if(WITH_GPU_RENDER_TESTS)
+  add_blender_test(
+    eevee_realtime_sky
+    --python ${CMAKE_CURRENT_LIST_DIR}/eevee_realtime_sky.py
+  )
+  add_blender_test(
+    eevee_realtime_sky_viewport
+    --python ${CMAKE_CURRENT_LIST_DIR}/eevee_realtime_sky_viewport.py
+  )
+  add_blender_test(
+    eevee_world_sun_direction
+    --python ${CMAKE_CURRENT_LIST_DIR}/eevee_world_sun_direction.py
+  )
+  add_blender_test(
+    eevee_world_sun_direction_viewport
+    --python ${CMAKE_CURRENT_LIST_DIR}/eevee_world_sun_direction_viewport.py
+  )
+endif()
+
 if((WITH_CYCLES OR WITH_GPU_RENDER_TESTS) AND TEST_SRC_DIR_EXISTS)
   set(render_tests
     attributes
@@ -1339,6 +1358,13 @@ add_blender_test(
 # ------------------------------------------------------------------------------
 # GEOMETRY NODE TESTS
 # ------------------------------------------------------------------------------
+
+if(WITH_AUDASPACE)
+  add_blender_test(
+    geo_node_sound_waveform
+    --python ${CMAKE_CURRENT_LIST_DIR}/geometry_nodes_sound_waveform.py
+  )
+endif()
 
 if(TEST_SRC_DIR_EXISTS)
   set(geo_node_tests

@@ -17,6 +17,10 @@ struct Mesh;
 
 namespace bke {
 
+/** Changes whenever a mesh data-block is evaluated, independently of object pose updates.
+ * A conservative guard for cached array versions when edits can bypass copy-on-write. */
+uint64_t mesh_data_eval_revision();
+
 /**
  * Simplifies checking if the topology of a mesh before and after an operation is the same.
  *

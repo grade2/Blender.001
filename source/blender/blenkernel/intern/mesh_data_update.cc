@@ -345,6 +345,12 @@ static GeometrySet mesh_calc_modifiers(Depsgraph &depsgraph,
   ModifierData *firstmd = BKE_modifiers_get_virtual_modifierlist(&ob, &virtual_modifier_data);
   ModifierData *md = firstmd;
 
+  /* Only the cached evaluated mesh is drawn by EEVEE. Keep explicit mesh creation and
+   * modifier application on the CPU, and retain the armature data mask for drawing. */
+  const ArmatureModifierData *gpu_armature =
+      use_cache ? BKE_object_gpu_skinning_modifier(scene, ob, use_render) : nullptr;
+  const ModifierData *gpu_modifier = gpu_armature ? &gpu_armature->modifier : nullptr;
+
   /* Compute accumulated datamasks needed by each modifier. It helps to do
    * this fine grained so that for example vertex groups are preserved up to
    * an armature modifier, but not through a following subsurf modifier where
@@ -369,7 +375,7 @@ static GeometrySet mesh_calc_modifiers(Depsgraph &depsgraph,
     for (; md; md = md->next, md_datamask = md_datamask->next) {
       const ModifierTypeInfo *mti = BKE_modifier_get_info(md->type);
 
-      if (!BKE_modifier_is_enabled(&scene, md, required_mode)) {
+      if (md == gpu_modifier || !BKE_modifier_is_enabled(&scene, md, required_mode)) {
         continue;
       }
 
@@ -403,7 +409,7 @@ static GeometrySet mesh_calc_modifiers(Depsgraph &depsgraph,
   for (; md; md = md->next, md_datamask = md_datamask->next) {
     const ModifierTypeInfo *mti = BKE_modifier_get_info(md->type);
 
-    if (!BKE_modifier_is_enabled(&scene, md, required_mode)) {
+    if (md == gpu_modifier || !BKE_modifier_is_enabled(&scene, md, required_mode)) {
       continue;
     }
 

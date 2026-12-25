@@ -208,10 +208,13 @@ static const EnumPropertyItem rna_enum_shader_vect_transform_space_items[] = {
 
 #ifdef RNA_RUNTIME
 
+#  include "DNA_light_types.h"
+#  include "DNA_object_types.h"
 #  include "DNA_space_types.h"
 #  include "DNA_text_types.h"
 
 #  include "BKE_image.hh"
+#  include "BKE_lib_id.hh"
 
 #  include "DEG_depsgraph_query.hh"
 
@@ -222,6 +225,34 @@ static const EnumPropertyItem rna_enum_shader_vect_transform_space_items[] = {
 namespace blender {
 
 using nodes::RaycastSampleAttributeItemsAccessor;
+
+static void rna_ShaderNodeBoneInfo_armature_set(PointerRNA *ptr,
+                                                PointerRNA value,
+                                                ReportList * /*reports*/)
+{
+  bNode &node = *ptr->data_as<bNode>();
+  ID *armature = static_cast<ID *>(value.data);
+  if (armature == node.id) {
+    return;
+  }
+  /* Python assignments bypass the UI poll. */
+  if (armature && (!rna_Armature_object_poll(ptr, value) ||
+                   (ptr->has_owner_id() && !BKE_id_can_use_id(*ptr->owner_id, *armature))))
+  {
+    return;
+  }
+
+  id_us_min(node.id);
+  node.id = armature;
+  id_us_plus(node.id);
+}
+
+static bool rna_ShaderNodeWorldSunDirection_object_poll(PointerRNA * /*ptr*/, PointerRNA value)
+{
+  const Object *object = value.data_as<Object>();
+  return object && object->type == OB_LAMP && object->data &&
+         id_cast<const Light *>(object->data)->type == LA_SUN;
+}
 
 static void rna_InstanceOutput_back_faces_only_set(PointerRNA *ptr, bool value)
 {
@@ -867,6 +898,55 @@ static void def_sh_attribute(BlenderRNA * /*brna*/, rna::StructBuilder srna)
       .update(NC_NODE | NA_EDITED, "rna_Node_update_relations");
 }
 
+static void def_sh_bone_info(BlenderRNA * /*brna*/, rna::StructBuilder srna)
+{
+  static const EnumPropertyItem space_items[] = {
+      {0, "WORLD", 0, "World", "Use world space"},
+      {1, "OBJECT", 0, "Object", "Use the local space of the shaded object"},
+      {2, "ARMATURE", 0, "Armature", "Use the local space of the armature object"},
+  };
+
+  srna.add_pointer("armature")
+      .sdna("id")
+      .struct_type("Object")
+      .editable()
+      .id_refcount()
+      .overridable_library()
+      .funcs(nullptr, "rna_ShaderNodeBoneInfo_armature_set", nullptr, "rna_Armature_object_poll")
+      .label("Armature")
+      .description("Armature object to read from. Leave empty to use the shaded object's Armature "
+                   "modifier or armature parent")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update_relations");
+
+  srna.add_enum("space")
+      .sdna("custom1")
+      .items(space_items)
+      .label("Space")
+      .description("Coordinate space for the bone transform")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  srna.sdna_from("NodeShaderAttribute", "storage");
+  srna.add_string("bone_name")
+      .sdna("name")
+      .label("Bone")
+      .description("Name of the bone to read from the armature")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update_relations");
+}
+
+static void def_sh_world_sun_direction(BlenderRNA * /*brna*/, rna::StructBuilder srna)
+{
+  srna.add_pointer("object")
+      .sdna("id")
+      .struct_type("Object")
+      .editable()
+      .id_refcount()
+      .overridable_library()
+      .funcs(nullptr, nullptr, nullptr, "rna_ShaderNodeWorldSunDirection_object_poll")
+      .label("Sun")
+      .description("Sun light object whose local positive Z axis is output in world space")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update_relations");
+}
+
 static void def_sh_tex(BlenderRNA * /*brna*/, rna::StructBuilder srna)
 {
   srna.add_pointer("texture_mapping")
@@ -882,42 +962,8 @@ static void def_sh_tex(BlenderRNA * /*brna*/, rna::StructBuilder srna)
       .description("Color mapping settings");
 }
 
-static void def_sh_tex_sky(BlenderRNA *brna, rna::StructBuilder srna)
+static void def_sh_tex_sky_parameters(rna::StructBuilder srna, const bool include_legacy)
 {
-  static const EnumPropertyItem prop_sky_type[] = {
-      {SHD_SKY_SINGLE_SCATTERING,
-       "SINGLE_SCATTERING",
-       0,
-       "Single Scattering",
-       "Single scattering sky model"},
-      {SHD_SKY_MULTIPLE_SCATTERING,
-       "MULTIPLE_SCATTERING",
-       0,
-       "Multiple Scattering",
-       "Multiple scattering sky model (more accurate)"},
-      {SHD_SKY_PREETHAM, "PREETHAM", 0, "Preetham", "Preetham 1999 (Legacy)"},
-      {SHD_SKY_HOSEK, "HOSEK_WILKIE", 0, "Hosek / Wilkie", "Hosek / Wilkie 2012 (Legacy)"},
-  };
-
-  srna.sdna_from("NodeTexSky", "storage");
-  def_sh_tex(brna, srna);
-
-  srna.add_enum("sky_type")
-      .sdna("sky_model")
-      .items(prop_sky_type)
-      .default_value(SHD_SKY_MULTIPLE_SCATTERING)
-      .label("Sky Type")
-      .description("Which sky model should be used")
-      .update("rna_ShaderNode_socket_update");
-
-  /* Nishita parameters. */
-  srna.add_bool("sun_disc")
-      .label("Sun Disc")
-      .description("Include the sun itself in the output")
-      .sdna("sun_disc", 1)
-      .default_value(true)
-      .update("rna_ShaderNode_socket_update");
-
   srna.add_float("sun_size", PROP_ANGLE)
       .label("Sun Size")
       .description("Size of sun disc")
@@ -979,18 +1025,19 @@ static void def_sh_tex_sky(BlenderRNA *brna, rna::StructBuilder srna)
       .default_value(1.0f)
       .update(NC_NODE | NA_EDITED, "rna_Node_update");
 
-  /* Legacy parameters. */
-  srna.add_float_array("sun_direction", 3, PROP_DIRECTION)
-      .label("Sun Direction")
-      .description("Direction from where the sun is shining")
-      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+  if (include_legacy) {
+    srna.add_float_array("sun_direction", 3, PROP_DIRECTION)
+        .label("Sun Direction")
+        .description("Direction from where the sun is shining")
+        .update(NC_NODE | NA_EDITED, "rna_Node_update");
 
-  srna.add_float("turbidity")
-      .range(1.0f, 10.0f)
-      .default_value(2.2f)
-      .label("Turbidity")
-      .description("Atmospheric turbidity")
-      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+    srna.add_float("turbidity")
+        .range(1.0f, 10.0f)
+        .default_value(2.2f)
+        .label("Turbidity")
+        .description("Atmospheric turbidity")
+        .update(NC_NODE | NA_EDITED, "rna_Node_update");
+  }
 
   srna.add_float("ground_albedo", PROP_FACTOR)
       .range(0.0f, 1.0f)
@@ -998,6 +1045,73 @@ static void def_sh_tex_sky(BlenderRNA *brna, rna::StructBuilder srna)
       .label("Ground Albedo")
       .description("Ground color that is subtly reflected in the sky")
       .update(NC_NODE | NA_EDITED, "rna_Node_update");
+}
+
+static void def_sh_tex_sky(BlenderRNA *brna, rna::StructBuilder srna)
+{
+  static const EnumPropertyItem prop_sky_type[] = {
+      {SHD_SKY_SINGLE_SCATTERING,
+       "SINGLE_SCATTERING",
+       0,
+       "Single Scattering",
+       "Single scattering sky model"},
+      {SHD_SKY_MULTIPLE_SCATTERING,
+       "MULTIPLE_SCATTERING",
+       0,
+       "Multiple Scattering",
+       "Multiple scattering sky model (more accurate)"},
+      {SHD_SKY_PREETHAM, "PREETHAM", 0, "Preetham", "Preetham 1999 (Legacy)"},
+      {SHD_SKY_HOSEK, "HOSEK_WILKIE", 0, "Hosek / Wilkie", "Hosek / Wilkie 2012 (Legacy)"},
+  };
+
+  srna.sdna_from("NodeTexSky", "storage");
+  def_sh_tex(brna, srna);
+
+  srna.add_enum("sky_type")
+      .sdna("sky_model")
+      .items(prop_sky_type)
+      .default_value(SHD_SKY_MULTIPLE_SCATTERING)
+      .label("Sky Type")
+      .description("Which sky model should be used")
+      .update("rna_ShaderNode_socket_update");
+
+  /* Nishita parameters. */
+  srna.add_bool("sun_disc")
+      .label("Sun Disc")
+      .description("Include the sun itself in the output")
+      .sdna("sun_disc", 1)
+      .default_value(true)
+      .update("rna_ShaderNode_socket_update");
+
+  def_sh_tex_sky_parameters(srna, true);
+}
+
+static void def_sh_tex_realtime_sky(BlenderRNA *brna, rna::StructBuilder srna)
+{
+  static const EnumPropertyItem quality_items[] = {
+      {0, "STANDARD", 0, "Standard", "Use a lower resolution sky and fewer integration steps"},
+      {1, "HIGH", 0, "High", "Use a higher resolution sky and more integration steps"},
+  };
+
+  srna.sdna_from("NodeTexSky", "storage");
+  def_sh_tex(brna, srna);
+
+  srna.add_enum("quality")
+      .sdna("sky_model")
+      .items(quality_items)
+      .default_value(1)
+      .label("Quality")
+      .description("Resolution and sampling quality of the sky")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  srna.add_bool("sun_disc")
+      .label("Sun Disc")
+      .description("Include the sun itself in the output")
+      .sdna("sun_disc", 1)
+      .default_value(true)
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  def_sh_tex_sky_parameters(srna, false);
 }
 
 static const EnumPropertyItem sh_tex_prop_interpolation_items[] = {
@@ -2396,6 +2510,8 @@ void RNA_def_nodes_shader(BlenderRNA *brna)
   define("ShaderNode", "ShaderNodeBackground");
   define("ShaderNode", "ShaderNodeBevel", def_sh_bevel);
   define("ShaderNode", "ShaderNodeBlackbody");
+  define("ShaderNode", "ShaderNodeBoneInfo", def_sh_bone_info);
+  define("ShaderNode", "ShaderNodeWorldSunDirection", def_sh_world_sun_direction);
   define("ShaderNode", "ShaderNodeBrightContrast");
   define("ShaderNode", "ShaderNodeBsdfAnisotropic", def_glossy);
   define("ShaderNode", "ShaderNodeBsdfDiffuse");
@@ -2481,6 +2597,7 @@ void RNA_def_nodes_shader(BlenderRNA *brna)
   define("ShaderNode", "ShaderNodeTexImage3D", def_sh_tex_image_3d);
   define("ShaderNode", "ShaderNodeTexMagic", def_sh_tex_magic);
   define("ShaderNode", "ShaderNodeTexNoise", def_sh_tex_noise);
+  define("ShaderNode", "ShaderNodeTexRealtimeSky", def_sh_tex_realtime_sky);
   define("ShaderNode", "ShaderNodeTexSky", def_sh_tex_sky);
   define("ShaderNode", "ShaderNodeTexVoronoi", def_sh_tex_voronoi);
   define("ShaderNode", "ShaderNodeTexWave", def_sh_tex_wave);

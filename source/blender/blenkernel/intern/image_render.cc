@@ -370,11 +370,12 @@ ImBuf *image_render_get_ibuf(Image *ima, ImageUser *iuser, void **r_lock)
   Render *re = RE_GetSceneRender(scene);
 
   const int actview = image_user_view_index(ima, iuser);
+  const eImageRenderStage stage = BKE_image_user_render_stage(ima, iuser);
 
   RenderResult rres{};
   RenderSlot *slot;
   if (from_render) {
-    RE_AcquireResultImage(re, &rres, actview);
+    RE_AcquireResultImage(re, &rres, actview, stage == IMA_RENDER_STAGE_COMPOSITOR);
   }
   else if ((slot = BKE_render_slot_get(scene, slot_index)) && slot->render) {
     rres = *(slot->render);
@@ -418,7 +419,7 @@ ImBuf *image_render_get_ibuf(Image *ima, ImageUser *iuser, void **r_lock)
 
   dither = scene->r.dither_intensity;
 
-  const bool show_output = BKE_image_user_render_stage(ima, iuser) != IMA_RENDER_STAGE_LAYERS;
+  const bool show_output = stage != IMA_RENDER_STAGE_LAYERS;
   if (show_output && rres.have_combined) {
     /* Compositor or sequencer output. */
     if (rv) {

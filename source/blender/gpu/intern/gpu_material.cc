@@ -9,6 +9,7 @@
  */
 
 #include <cstring>
+#include <memory>
 
 #include "BKE_lib_id.hh"
 #include "MEM_guardedalloc.h"
@@ -42,6 +43,7 @@
 #include "DRW_engine.hh"
 
 #include "gpu_node_graph.hh"
+#include "gpu_uniform_buffer_private.hh"
 #include "gpu_vertex_field_graph.hh"
 
 namespace blender {
@@ -63,6 +65,13 @@ struct GPUSkyBuilder {
   int current_layer;
 };
 
+struct GPUSunUniforms {
+  Vector<const Object *> objects;
+  Vector<int> offsets;
+  /* Keep the other node parameters intact after the backend consumes its initial upload. */
+  Vector<char> data;
+};
+
 struct GPUMaterial {
   /* Contains #gpu::Shader and source code for deferred compilation.
    * Can be shared between materials sharing same node-tree topology. */
@@ -74,6 +83,7 @@ struct GPUMaterial {
 
   /* UBOs for this material parameters. */
   gpu::UniformBuf *ubo = nullptr;
+  std::unique_ptr<GPUSunUniforms> suns;
   /* Some flags about the nodetree & the needed resources. */
   eGPUMaterialFlag flag = GPU_MATFLAG_UPDATED;
   /* The engine type this material is compiled for. */
@@ -435,6 +445,43 @@ void GPU_material_flag_set(GPUMaterial *mat, eGPUMaterialFlag flag)
 void GPU_material_uniform_buffer_create(GPUMaterial *material, ListBaseT<LinkData> *inputs)
 {
   material->ubo = GPU_uniformbuf_create_from_list(inputs, material->name.c_str());
+  if (!material->ubo) {
+    return;
+  }
+  for (LinkData &link : *inputs) {
+    const GPUInput &input = *static_cast<const GPUInput *>(link.data);
+    if (!input.sun_object) {
+      continue;
+    }
+    if (!material->suns) {
+      material->suns = std::make_unique<GPUSunUniforms>();
+      material->suns->data.extend(material->ubo->attached_data());
+    }
+    material->suns->objects.append(input.sun_object);
+    material->suns->offsets.append(input.uniform_offset);
+  }
+}
+
+Span<const Object *> GPU_material_sun_objects(const GPUMaterial *material)
+{
+  return material->suns ? material->suns->objects.as_span() : Span<const Object *>();
+}
+
+void GPU_material_update_sun_directions(GPUMaterial *material, const Span<float3> directions)
+{
+  GPUSunUniforms &suns = *material->suns;
+  BLI_assert(directions.size() == suns.offsets.size());
+  bool changed = false;
+  for (const int64_t i : directions.index_range()) {
+    char *slot = suns.data.data() + suns.offsets[i];
+    if (memcmp(slot, &directions[i], sizeof(float3)) != 0) {
+      memcpy(slot, &directions[i], sizeof(float3));
+      changed = true;
+    }
+  }
+  if (changed) {
+    material->ubo->update_or_defer(suns.data);
+  }
 }
 
 gpu::UniformBuf *GPU_material_uniform_buffer_get(GPUMaterial *material)

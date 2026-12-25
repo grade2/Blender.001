@@ -122,9 +122,9 @@ void DepthOfField::sync()
 
   float jitter_radius, fx_radius;
 
-  /* Balance blur radius between fx dof and jitter dof. */
-  if (do_jitter_ && (inst_.sampling.dof_ring_count_get() > 0) && !camera.is_panoramic() &&
-      !inst_.is_viewport())
+  /* DLSS needs pinhole samples. Apply the full aperture after reconstruction. */
+  if (do_jitter_ && inst_.sampling.dof_ring_count_get() > 0 && !camera.is_panoramic() &&
+      !inst_.is_viewport() && !inst_.film.dlss_enabled())
   {
     /* Compute a minimal overblur radius to fill the gaps between the samples.
      * This is just the simplified form of dividing the area of the bokeh by
@@ -152,7 +152,8 @@ void DepthOfField::sync()
     return;
   }
 
-  int2 max_render_res = inst_.film.render_extent_get();
+  int2 max_render_res = inst_.film.dlss_enabled() ? inst_.film.film_extent_get() :
+                                                   inst_.film.render_extent_get();
   int2 half_render_res = math::divide_ceil(max_render_res, int2(2));
   int2 reduce_size = math::ceil_to_multiple(half_render_res, int2(DOF_REDUCE_GROUP_SIZE));
 
@@ -166,7 +167,9 @@ void DepthOfField::sync()
 
   bokeh_lut_pass_sync();
   setup_pass_sync();
-  stabilize_pass_sync();
+  if (!inst_.film.dlss_enabled()) {
+    stabilize_pass_sync();
+  }
   downsample_pass_sync();
   reduce_pass_sync();
   tiles_flatten_pass_sync();
@@ -241,17 +244,22 @@ void DepthOfField::bokeh_lut_pass_sync()
 
 void DepthOfField::setup_pass_sync()
 {
-  RenderBuffers &render_buffers = inst_.render_buffers;
-
   setup_ps_.init();
   setup_ps_.shader_set(inst_.shaders.static_shader_get(DOF_SETUP));
   setup_ps_.bind_texture("color_tx", &input_color_tx_, no_filter);
-  setup_ps_.bind_texture("depth_tx", &render_buffers.depth_tx, no_filter);
+  setup_ps_.bind_texture("depth_tx", &input_depth_tx_, no_filter);
   setup_ps_.bind_ubo("dof_buf", data_);
-  setup_ps_.bind_image("out_color_img", &setup_color_tx_);
-  setup_ps_.bind_image("out_coc_img", &setup_coc_tx_);
+  if (inst_.film.dlss_enabled()) {
+    /* DLSS already stabilized the image. Write mip zero without another temporal pass. */
+    setup_ps_.bind_image("out_color_img", &reduced_color_mip_views_[0]);
+    setup_ps_.bind_image("out_coc_img", &reduced_coc_mip_views_[0]);
+  }
+  else {
+    setup_ps_.bind_image("out_color_img", &setup_color_tx_);
+    setup_ps_.bind_image("out_coc_img", &setup_coc_tx_);
+  }
   setup_ps_.dispatch(&dispatch_setup_size_);
-  setup_ps_.barrier(GPU_BARRIER_TEXTURE_FETCH);
+  setup_ps_.barrier(GPU_BARRIER_TEXTURE_FETCH | GPU_BARRIER_SHADER_IMAGE_ACCESS);
 }
 
 void DepthOfField::stabilize_pass_sync()
@@ -320,7 +328,12 @@ void DepthOfField::tiles_flatten_pass_sync()
   /* NOTE(fclem): We should use the reduced_coc_tx_ as it is stable, but we need the slight focus
    * flag from the setup pass. A better way would be to do the brute-force in focus gather without
    * this. */
-  tiles_flatten_ps_.bind_texture("coc_tx", &setup_coc_tx_, no_filter);
+  if (inst_.film.dlss_enabled()) {
+    tiles_flatten_ps_.bind_texture("coc_tx", &reduced_coc_mip_views_[0], no_filter);
+  }
+  else {
+    tiles_flatten_ps_.bind_texture("coc_tx", &setup_coc_tx_, no_filter);
+  }
   tiles_flatten_ps_.bind_image("out_tiles_fg_img", &tiles_fg_tx_.current());
   tiles_flatten_ps_.bind_image("out_tiles_bg_img", &tiles_bg_tx_.current());
   tiles_flatten_ps_.dispatch(&dispatch_tiles_flatten_size_);
@@ -442,15 +455,15 @@ void DepthOfField::hole_fill_pass_sync()
 void DepthOfField::resolve_pass_sync()
 {
   GPUSamplerState with_filter = {GPU_SAMPLER_FILTERING_LINEAR};
-  RenderBuffers &render_buffers = inst_.render_buffers;
   gpu::Shader *sh = inst_.shaders.static_shader_get(use_bokeh_lut_ ? DOF_RESOLVE_LUT :
                                                                      DOF_RESOLVE);
 
   resolve_ps_.init();
   resolve_ps_.specialize_constant(sh, "do_debug_color", inst_.debug_mode == DEBUG_DOF_PLANES);
+  resolve_ps_.specialize_constant(sh, "output_opacity", inst_.film.dlss_enabled());
   resolve_ps_.shader_set(sh);
   resolve_ps_.bind_ubo("dof_buf", data_);
-  resolve_ps_.bind_texture("depth_tx", &render_buffers.depth_tx, no_filter);
+  resolve_ps_.bind_texture("depth_tx", &input_depth_tx_, no_filter);
   resolve_ps_.bind_texture("color_tx", &input_color_tx_, no_filter);
   resolve_ps_.bind_texture("stable_color_tx", &resolve_stable_color_tx_, no_filter);
   resolve_ps_.bind_texture("color_bg_tx", &color_bg_tx_.current(), with_filter);
@@ -496,7 +509,8 @@ void DepthOfField::update_sample_table()
 void DepthOfField::render(View &view,
                           gpu::Texture **input_tx,
                           gpu::Texture **output_tx,
-                          DepthOfFieldBuffer &dof_buffer)
+                          DepthOfFieldBuffer *dof_buffer,
+                          gpu::Texture *film_depth)
 {
   if (fx_radius_ == 0.0f) {
     return;
@@ -504,6 +518,8 @@ void DepthOfField::render(View &view,
 
   input_color_tx_ = *input_tx;
   output_color_tx_ = *output_tx;
+  BLI_assert((film_depth != nullptr) == inst_.film.dlss_enabled());
+  input_depth_tx_ = film_depth ? film_depth : inst_.render_buffers.depth_tx.gpu_texture();
   extent_ = {GPU_texture_width(input_color_tx_), GPU_texture_height(input_color_tx_)};
 
   {
@@ -543,8 +559,7 @@ void DepthOfField::render(View &view,
 
   /* Acquire reduce texture mip chains, and views for each mip level. */
   {
-    int2 max_render_res = inst_.film.render_extent_get();
-    int2 half_render_res = math::divide_ceil(max_render_res, int2(2));
+    int2 half_render_res = math::divide_ceil(extent_, int2(2));
     int2 reduce_size = math::ceil_to_multiple(half_render_res, int2(DOF_REDUCE_GROUP_SIZE));
 
     /* Now we know the maximum render resolution of every view, using depth of field, allocate
@@ -607,30 +622,32 @@ void DepthOfField::render(View &view,
       }
     }
     {
-      setup_color_tx_.acquire_2d(
-          half_res, gpu::TextureFormat::SFLOAT_16_16_16_16, usage_readwrite);
-      setup_coc_tx_.acquire_2d(half_res, gpu::TextureFormat::SFLOAT_16);
+      if (film_depth == nullptr) {
+        setup_color_tx_.acquire_2d(
+            half_res, gpu::TextureFormat::SFLOAT_16_16_16_16, usage_readwrite);
+        setup_coc_tx_.acquire_2d(half_res, gpu::TextureFormat::SFLOAT_16);
+      }
 
       drw.submit(setup_ps_, view);
     }
-    {
+    if (dof_buffer) {
       stabilize_output_tx_.acquire_2d(half_res, gpu::TextureFormat::SFLOAT_16_16_16_16);
-      stabilize_valid_history_ = !dof_buffer.stabilize_history_tx_.acquire_2d(
+      stabilize_valid_history_ = !dof_buffer->stabilize_history_tx_.acquire_2d(
           half_res, gpu::TextureFormat::SFLOAT_16_16_16_16);
 
       if (stabilize_valid_history_ == false) {
         /* Avoid uninitialized memory that can contain NaNs. */
-        dof_buffer.stabilize_history_tx_.clear(float4(0.0f));
+        dof_buffer->stabilize_history_tx_.clear(float4(0.0f));
       }
 
-      stabilize_input_ = dof_buffer.stabilize_history_tx_;
+      stabilize_input_ = dof_buffer->stabilize_history_tx_;
       /* Outputs to reduced_*_tx_ mip 0. */
       drw.submit(stabilize_ps_, view);
 
       /* Swap history and output buffers, and retain the "new" history buffer until
        * next cycle so we can reuse it as input. */
-      TextureFromPool::swap(stabilize_output_tx_, dof_buffer.stabilize_history_tx_);
-      dof_buffer.stabilize_history_tx_.retain();
+      TextureFromPool::swap(stabilize_output_tx_, dof_buffer->stabilize_history_tx_);
+      dof_buffer->stabilize_history_tx_.retain();
       /* Used by stabilize pass. */
       stabilize_output_tx_.release();
       setup_color_tx_.release();
@@ -651,7 +668,9 @@ void DepthOfField::render(View &view,
       drw.submit(tiles_flatten_ps_, view);
 
       /* Used by tile_flatten and stabilize_ps pass. */
-      setup_coc_tx_.release();
+      if (dof_buffer) {
+        setup_coc_tx_.release();
+      }
 
       /* Error introduced by gather center jittering. */
       const float error_multiplier = 1.0f + 1.0f / (DOF_GATHER_RING_COUNT + 0.5f);
@@ -777,7 +796,8 @@ void DepthOfField::render(View &view,
   {
     GPU_debug_group_begin("Resolve");
 
-    resolve_stable_color_tx_ = dof_buffer.stabilize_history_tx_;
+    resolve_stable_color_tx_ = dof_buffer ? dof_buffer->stabilize_history_tx_.gpu_texture() :
+                                            input_color_tx_;
 
     drw.submit(resolve_ps_, view);
 

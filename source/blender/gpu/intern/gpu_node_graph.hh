@@ -93,7 +93,7 @@ struct GPUNode {
   bool is_zone_end;
 };
 
-using GPUNodeLinkData = std::variant<const float *, const int *, const bool *>;
+using GPUNodeLinkData = std::variant<const float *, const int *, const bool *, const Object *>;
 
 struct GPUNodeLink {
   GPUNodeStack *socket = nullptr;
@@ -155,6 +155,9 @@ struct GPUInput {
   int id = 0; /* unique id as created by code generator */
 
   GPUDataSource source = GPU_SOURCE_OUTPUT; /* data source */
+  /* Non-null only for a Sun direction. Its value stays dynamic in optimized passes. */
+  const Object *sun_object = nullptr;
+  int uniform_offset = 0;
 
   /* Content based on GPUDataSource */
   union {

@@ -607,6 +607,7 @@ set(GLSL_SRC
   shaders/common/gpu_shader_print_lib.glsl
   shaders/common/gpu_shader_ray.bsl.hh
   shaders/common/gpu_shader_ray_utils.bsl.hh
+  shaders/common/gpu_shader_realtime_sky_lib.bsl.hh
   shaders/common/gpu_shader_sampling.bsl.hh
   shaders/common/gpu_shader_shared_exponent.bsl.hh
   shaders/common/gpu_shader_smaa_lib.glsl
@@ -701,6 +702,7 @@ set(GLSL_SRC
   shaders/material/gpu_shader_material_random_value.bsl.hh
   shaders/material/gpu_shader_material_ray_portal.bsl.hh
   shaders/material/gpu_shader_material_raycast.bsl.hh
+  shaders/material/gpu_shader_material_realtime_sky.bsl.hh
   shaders/material/gpu_shader_material_refraction.bsl.hh
   shaders/material/gpu_shader_material_repeat_zone.bsl.hh
   shaders/material/gpu_shader_material_rgb_to_bw.bsl.hh
@@ -749,6 +751,7 @@ set(GLSL_SRC
   shaders/material/gpu_shader_material_voronoi.bsl.hh
   shaders/material/gpu_shader_material_wavelength.bsl.hh
   shaders/material/gpu_shader_material_wireframe.bsl.hh
+  shaders/material/gpu_shader_material_world_sun_direction.bsl.hh
 
   shaders/gpu_shader_annotation.bsl.hh
 

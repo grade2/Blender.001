@@ -141,6 +141,7 @@ ShaderGroups ShaderModule::static_shaders_load(const ShaderGroups request_bits,
                                        FILM_DLSS_PREPARE,
                                        FILM_RR_GUIDES,
                                        FILM_DLSS_RESOLVE,
+                                       FILM_DLSS_DOF,
                                        FILM_PASS_CONVERT_COMBINED,
                                        FILM_PASS_CONVERT_DEPTH,
                                        FILM_PASS_CONVERT_VALUE,
@@ -358,6 +359,8 @@ const char *ShaderModule::static_shader_create_info_name_get(eShaderType shader_
       return "eevee_rr_guides";
     case FILM_DLSS_RESOLVE:
       return "eevee_film_dlss_resolve";
+    case FILM_DLSS_DOF:
+      return "eevee_film_dlss_dof";
     case FILM_PASS_CONVERT_COMBINED:
       return "eevee_film_pass_convert_combined";
     case FILM_PASS_CONVERT_DEPTH:

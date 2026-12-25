@@ -6,9 +6,12 @@
  * \ingroup eevee
  */
 
+#include <cmath>
+
 #include "BKE_lib_id.hh"
-#include "BKE_node.hh"
-#include "BKE_node_legacy_types.hh"
+
+#include "DNA_light_types.h"
+#include "DNA_object_types.h"
 #include "DEG_depsgraph_query.hh"
 #include "NOD_shader.h"
 
@@ -58,8 +61,40 @@ float World::sun_threshold()
   return sun_threshold;
 }
 
+float3 World::sun_direction(const Object &object)
+{
+  if (object.type != OB_LAMP || !object.data ||
+      id_cast<const blender::Light *>(object.data)->type != LA_SUN)
+  {
+    return float3(0.0f);
+  }
+  const float3 axis = object.object_to_world().z_axis();
+  const float length_squared = math::length_squared(axis);
+  if (!(length_squared > 0.0f) || !std::isfinite(length_squared)) {
+    return float3(0.0f);
+  }
+  return axis / math::sqrt(length_squared);
+}
+
+static bool sync_sun_directions(GPUMaterial *material, Vector<float3> &previous)
+{
+  const Span<const Object *> objects = GPU_material_sun_objects(material);
+  /* GPUMaterials are shared between views, but each view owns its own probe history. */
+  bool changed = previous.size() != objects.size();
+  previous.resize(objects.size(), float3(0.0f));
+  for (const int64_t i : objects.index_range()) {
+    changed |= assign_if_different(previous[i], World::sun_direction(*objects[i]));
+  }
+  if (!objects.is_empty()) {
+    /* A newly compiled material also needs values when this view saw no change. */
+    GPU_material_update_sun_directions(material, previous);
+  }
+  return changed;
+}
+
 void World::sync()
 {
+  realtime_sky.begin_sync();
   bool has_update = false;
 
   WorldHandle wo_handle = {inst_.scene->world ? inst_.get_recalc_flags(*inst_.scene->world) : 0};
@@ -76,10 +111,7 @@ void World::sync()
     has_update |= lookdev_world_.sync(LookdevParameters(inst_.v3d));
     bl_world = lookdev_world_.world_get();
   }
-  else if ((inst_.view_layer->layflag & SCE_LAY_SKY) == 0) {
-    bl_world = default_world_get();
-  }
-  else if (has_volume_absorption_) {
+  else if ((inst_.view_layer->layflag & SCE_LAY_SKY) == 0 || has_volume_absorption_) {
     bl_world = default_world_get();
   }
   else {
@@ -88,30 +120,19 @@ void World::sync()
 
   blender::World *world_override = DEG_get_evaluated(inst_.depsgraph,
                                                      inst_.view_layer->world_override);
-  if (world_override) {
+  /* An absorbing scene volume replaces the surface even with a view-layer override.
+   * Keep the node tree and its GPU material cache on the same World. */
+  if (world_override && !has_volume_absorption_) {
     bl_world = world_override;
+    has_update |= inst_.get_recalc_flags(*world_override) != 0;
   }
 
   bNodeTree *ntree = (bl_world->nodetree) ? bl_world->nodetree : default_world_get()->nodetree;
-
-  {
-    if (has_volume_absorption_) {
-      /* Replace world by black world. */
-      bl_world = default_world_get();
-    }
-  }
 
   /* We have to manually test here because we have overrides. */
   blender::World *orig_world = DEG_get_original(bl_world);
   if (assign_if_different(prev_original_world, orig_world)) {
     has_update = true;
-  }
-
-  inst_.light_probes.sync_world(bl_world, has_update);
-
-  if (inst_.is_viewport() && has_update) {
-    /* Catch lookdev viewport properties updates. */
-    inst_.sampling.reset();
   }
 
   GPUMaterial *gpumat = inst_.shaders.world_shader_get(
@@ -121,6 +142,11 @@ void World::sync()
     bl_world = default_world_get();
     ntree = bl_world->nodetree;
     gpumat = inst_.shaders.world_shader_get(bl_world, ntree, MAT_PIPE_DEFERRED, !wait_ready);
+  }
+  has_update |= sync_sun_directions(gpumat, surface_sun_directions_);
+  inst_.light_probes.sync_world(bl_world, has_update);
+  if (inst_.is_viewport() && has_update) {
+    inst_.sampling.reset();
   }
   if (GPU_material_status(gpumat) == GPU_MAT_QUEUED) {
     is_ready_ = false;
@@ -166,7 +192,9 @@ void World::sync_volume(const WorldHandle &world_handle, bool wait_ready)
   inst_.pipelines.world_volume.sync(gpumat);
 
   if (has_volume_ || had_volume) {
-    inst_.volume.world_sync(world_handle);
+    const bool changed = has_volume_ && sync_sun_directions(gpumat, volume_sun_directions_);
+    const uint recalc = world_handle.recalc | (changed ? uint(ID_RECALC_SHADING) : 0u);
+    inst_.volume.world_sync(WorldHandle{recalc});
   }
 }
 

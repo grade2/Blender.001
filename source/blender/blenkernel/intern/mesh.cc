@@ -7,6 +7,7 @@
  */
 
 #include <algorithm>
+#include <atomic>
 #include <optional>
 
 #include "MEM_guardedalloc.h"
@@ -63,6 +64,7 @@
 #include "BKE_mesh.hh"
 #include "BKE_mesh_legacy_convert.hh"
 #include "BKE_mesh_runtime.hh"
+#include "BKE_mesh_topology_state.hh"
 #include "BKE_mesh_wrapper.hh"
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
@@ -2271,8 +2273,16 @@ void BKE_mesh_count_selected_items(const Mesh *mesh, int r_count[3])
 
 /* **** Depsgraph evaluation **** */
 
+static std::atomic<uint64_t> mesh_eval_revision{0};
+
+uint64_t bke::mesh_data_eval_revision()
+{
+  return mesh_eval_revision.load(std::memory_order_relaxed);
+}
+
 void BKE_mesh_eval_geometry(Depsgraph *depsgraph, Mesh *mesh)
 {
+  mesh_eval_revision.fetch_add(1, std::memory_order_relaxed);
   DEG_debug_print_eval(depsgraph, __func__, mesh->id.name, mesh);
   BKE_mesh_texspace_calc(mesh);
   /* We are here because something did change in the mesh. This means we can not trust the existing

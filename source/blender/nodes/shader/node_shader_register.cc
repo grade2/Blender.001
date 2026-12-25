@@ -24,6 +24,7 @@ void register_shader_nodes()
   register_node_type_sh_background();
   register_node_type_sh_bevel();
   register_node_type_sh_blackbody();
+  register_node_type_sh_bone_info();
   register_node_type_sh_brightcontrast();
   register_node_type_sh_bsdf_diffuse();
   register_node_type_sh_bsdf_glass();
@@ -109,6 +110,7 @@ void register_shader_nodes()
   register_node_type_sh_tex_image_3d();
   register_node_type_sh_tex_magic();
   register_node_type_sh_tex_noise();
+  register_node_type_sh_tex_realtime_sky();
   register_node_type_sh_tex_sky();
   register_node_type_sh_tex_voronoi();
   register_node_type_sh_tex_wave();
@@ -133,6 +135,7 @@ void register_shader_nodes()
   register_node_type_sh_volume_coefficients();
   register_node_type_sh_wavelength();
   register_node_type_sh_wireframe();
+  register_node_type_sh_world_sun_direction();
 }
 
 }  // namespace blender

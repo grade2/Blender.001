@@ -12,6 +12,7 @@
  */
 
 #include "BKE_duplilist.hh"
+#include "BKE_modifier.hh"
 #include "BKE_object.hh"
 #include "BLI_map.hh"
 #include "DEG_depsgraph_query.hh"
@@ -100,12 +101,14 @@ void VelocityModule::step_sync(eVelocityStep step, float time)
   step_ = step;
   object_steps_usage[step_] = 0;
   step_camera_sync();
+  inst_.sync.skinning.begin_sync();
 
   DRW_render_object_iter(
       inst_.render, inst_.depsgraph, [&](draw::ObjectRef &ob_ref, RenderEngine *, Depsgraph *) {
         step_object_sync_render(inst_, ob_ref);
       });
 
+  inst_.sync.skinning.end_sync();
   geometry_steps_fill();
 }
 
@@ -140,6 +143,16 @@ bool VelocityModule::step_object_sync(const ObjectHandle &ob_handle,
   uint64_t velocity_id = hair_particle ? uint64_t(&hair_particle->psys) :
                                          uint64_t(ob_handle.object->data);
 
+  const ArmatureModifierData *skin = !hair_particle && ob_handle.object->type == OB_MESH ?
+      BKE_object_gpu_skinning_modifier(*inst_.scene,
+                                       *ob_handle.object,
+                                       DEG_get_mode(inst_.depsgraph) == DAG_EVAL_RENDER) :
+      nullptr;
+  if (skin) {
+    /* Two armatures can deform a shared source mesh differently. */
+    velocity_id = uint64_t(ob_handle.object);
+  }
+
   /* Geometry motion. */
   if (has_deform) {
     auto add_cb = [&]() {
@@ -156,9 +169,18 @@ bool VelocityModule::step_object_sync(const ObjectHandle &ob_handle,
         case OB_POINTCLOUD:
           data.pos_buf = DRW_pointcloud_position_and_radius_buffer_get(ob_handle.object);
           break;
-        case OB_MESH:
-          data.pos_buf = DRW_cache_mesh_surface_get(ob_handle.object)->gpu_batch();
+        case OB_MESH: {
+          draw::Batch *surface = DRW_cache_mesh_surface_get(ob_handle.object);
+          if (skin) {
+            surface = inst_.sync.skinning.batch(
+                *ob_handle.object,
+                *skin->object,
+                DRW_object_get_data_for_drawing<Mesh>(*ob_handle.object),
+                surface);
+          }
+          data.pos_buf = surface->gpu_batch();
           break;
+        }
         default:
           break;
       }

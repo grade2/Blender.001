@@ -263,8 +263,12 @@ void RE_ReleaseResultImageViews(struct Render *re, struct RenderResult *rr);
  * Fill provided result struct with what's currently active or done.
  * This #RenderResult struct is the only exception to the rule of a #RenderResult
  * always having at least one #RenderView.
+ * Only the compositor display may fall back to the last completed animation frame.
  */
-void RE_AcquireResultImage(struct Render *re, struct RenderResult *rr, int view_id);
+void RE_AcquireResultImage(struct Render *re,
+                           struct RenderResult *rr,
+                           int view_id,
+                           bool use_compositor_preview = false);
 void RE_ReleaseResultImage(struct Render *re);
 void RE_SwapResult(struct Render *re, struct RenderResult **rr);
 void RE_ClearResult(struct Render *re);

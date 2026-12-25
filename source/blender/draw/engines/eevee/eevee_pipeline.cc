@@ -72,6 +72,7 @@ void BackgroundPipeline::sync(GPUMaterial *gpumat,
   world_ps_.state_set(DRW_STATE_WRITE_COLOR | DRW_STATE_CLIP_CONTROL_UNIT_RANGE |
                       DRW_STATE_DEPTH_EQUAL);
   world_ps_.material_set(manager, gpumat, false, inst_.anisotropic_filtering);
+  inst_.world.realtime_sky.bind(world_ps_, gpumat);
   world_ps_.push_constant("world_opacity_fade", background_opacity);
   world_ps_.push_constant("world_background_blur", square_f(background_blur));
   SphereProbeData &world_data = *static_cast<SphereProbeData *>(&inst_.light_probes.world_sphere_);
@@ -125,6 +126,7 @@ void WorldPipeline::sync(GPUMaterial *gpumat)
 
   Manager &manager = *inst_.manager;
   pass.material_set(manager, gpumat, false, inst_.anisotropic_filtering);
+  inst_.world.realtime_sky.bind(pass, gpumat);
   pass.push_constant("world_opacity_fade", 1.0f);
   pass.push_constant("world_background_blur", 0.0f);
   pass.push_constant("world_coord_packed", int4(0.0f));
@@ -181,6 +183,7 @@ void WorldVolumePipeline::sync(GPUMaterial *gpumat)
   world_ps_.bind_resources(inst_.sampling);
 
   world_ps_.material_set(*inst_.manager, gpumat, false, inst_.anisotropic_filtering);
+  inst_.world.realtime_sky.bind(world_ps_, gpumat);
   /* Bind correct dummy texture for attributes defaults. */
   PassSimple::Sub *sub = volume_sub_pass(world_ps_, nullptr, nullptr, gpumat);
 

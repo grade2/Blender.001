@@ -24,6 +24,7 @@ set(SRC
   nodes/node_shader_background.cc
   nodes/node_shader_bevel.cc
   nodes/node_shader_blackbody.cc
+  nodes/node_shader_bone_info.cc
   nodes/node_shader_brightness.cc
   nodes/node_shader_bsdf_diffuse.cc
   nodes/node_shader_bsdf_glass.cc
@@ -104,6 +105,7 @@ set(SRC
   nodes/node_shader_tex_image_3d.cc
   nodes/node_shader_tex_magic.cc
   nodes/node_shader_tex_noise.cc
+  nodes/node_shader_tex_realtime_sky.cc
   nodes/node_shader_tex_sky.cc
   nodes/node_shader_tex_voronoi.cc
   nodes/node_shader_tex_wave.cc
@@ -123,6 +125,7 @@ set(SRC
   nodes/node_shader_volume_scatter.cc
   nodes/node_shader_wavelength.cc
   nodes/node_shader_wireframe.cc
+  nodes/node_shader_world_sun_direction.cc
 
   node_shader_register.cc
   node_shader_tree.cc

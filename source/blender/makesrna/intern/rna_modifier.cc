@@ -26,6 +26,7 @@
 #include "BKE_data_transfer.h"
 #include "BKE_global.hh"
 #include "BKE_mesh_remap.hh"
+#include "BKE_modifier.hh"
 #include "BKE_node.hh"
 #include "BKE_node_runtime.hh"
 #include "BKE_node_tree_interface.hh"
@@ -898,7 +899,6 @@ static const EnumPropertyItem grease_pencil_build_time_mode_items[] = {
 #  include "BKE_main_invariants.hh"
 #  include "BKE_material.hh"
 #  include "BKE_mesh_runtime.hh"
-#  include "BKE_modifier.hh"
 #  include "BKE_multires.hh"
 #  include "BKE_object.hh"
 #  include "BKE_ocean.h"
@@ -3716,6 +3716,16 @@ static void rna_def_modifier_armature(BlenderRNA *brna)
       .label("Multi Modifier")
       .description("Use same input as previous modifier, and mix results using overall vgroup")
       .update("rna_Modifier_update");
+
+  srna.add_bool("use_gpu_skinning")
+      .sdna("deformflag", ARM_DEF_GPU_SKINNING)
+      .animatable(false)
+      .label("GPU Skinning (Experimental)")
+      .description("Deform the mesh in EEVEE when this is the last enabled modifier and uses "
+                   "linear vertex group weights. Cycles always evaluates the modifier on the CPU. "
+                   "Otherwise the evaluated mesh, Workbench and overlays show the mesh before "
+                   "this modifier")
+      .update("rna_Modifier_dependency_update");
 
   srna.add_string("vertex_group")
       .sdna("defgrp_name")

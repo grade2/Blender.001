@@ -33,6 +33,7 @@ namespace blender {
 namespace draw {
 class TextureFromPool;
 class Manager;
+struct MeshBufferReuse;
 }  // namespace draw
 
 struct DRWTextStore;
@@ -92,6 +93,10 @@ struct DRWViewData {
    * initialized. Those textures are release when view data is reset.
    */
   Map<std::string, std::unique_ptr<draw::TextureFromPool>> viewport_compositor_passes;
+
+  /** Only the last redraw can provide buffers for a replacement evaluated mesh. */
+  Map<uint, std::shared_ptr<draw::MeshBufferReuse>> previous_mesh_buffers;
+  Map<uint, std::shared_ptr<draw::MeshBufferReuse>> current_mesh_buffers;
 
   /** New per view/viewport manager. Null if not supported by current hardware. */
   draw::Manager *manager = nullptr;

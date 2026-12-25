@@ -19,6 +19,7 @@
 #include "DRW_render.hh"
 
 #include "draw_handle.hh"
+#include "eevee_skinning.hh"
 
 namespace blender::eevee {
 
@@ -57,6 +58,8 @@ class SyncModule {
  public:
   SyncModule(Instance &inst) : inst_(inst) {};
   ~SyncModule() {};
+
+  SkinningModule skinning;
 
   ObjectHandle sync_object(const ObjectRef &ob_ref,
                            const ResourceHandleRange &res_handle,

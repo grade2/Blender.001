@@ -8,11 +8,22 @@
  * \brief Extraction of Mesh data into VBO to feed to GPU.
  */
 
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+
 #include "BKE_attribute.hh"
+#include "BKE_mesh_topology_state.hh"
+#include "BKE_modifier.hh"
+
+#include "CLG_log.h"
 
 #include "DNA_mesh_types.h"
+#include "DNA_modifier_types.h"
+#include "DNA_object_types.h"
 #include "DNA_scene_types.h"
 
+#include "BLI_generic_array.hh"
 #include "BLI_map.hh"
 #include "BLI_set.hh"
 #include "BLI_task.hh"
@@ -23,6 +34,7 @@
 
 #include "draw_cache_extract.hh"
 #include "draw_subdivision.hh"
+#include "draw_view_data.hh"
 
 #include "mesh_extractors/extract_mesh.hh"
 
@@ -108,6 +120,232 @@ static bool use_normals_simplify(const Scene &scene, const MeshRenderData &mr)
   return false;
 }
 
+/** Keep shared input arrays alive for one redraw. A replacement allocation may still contain
+ * identical data, notably after shape key evaluation. */
+struct SurfaceAttribute {
+  ImplicitSharingPtr<> owner;
+  std::optional<GArray<>> single;
+  GSpan values;
+  bke::AttrDomain domain{};
+  bool comparable = true;
+
+  explicit SurfaceAttribute(const bke::GAttributeReader &attr)
+  {
+    if (!attr) {
+      return;
+    }
+    domain = attr.domain;
+    if (attr.varray.is_single()) {
+      single.emplace(attr.varray.type(), 1);
+      attr.varray.get_internal_single(single->data());
+      return;
+    }
+    if (!attr.sharing_info || !attr.varray.is_span()) {
+      comparable = false;
+      return;
+    }
+    attr.sharing_info->add_user();
+    owner = ImplicitSharingPtr<>(attr.sharing_info);
+    values = attr.varray.get_internal_span();
+  }
+
+  bool matches(const SurfaceAttribute &other) const
+  {
+    if (!comparable || !other.comparable) {
+      return false;
+    }
+    if (single || other.single) {
+      return single && other.single && domain == other.domain &&
+             &single->type() == &other.single->type() &&
+             std::memcmp(single->data(), other.single->data(), single->type().size) == 0;
+    }
+    if (!owner || !other.owner) {
+      return !owner && !other.owner;
+    }
+    return domain == other.domain && &values.type() == &other.values.type() &&
+           values.size() == other.values.size() &&
+           (values.data() == other.values.data() ||
+            std::memcmp(values.data(), other.values.data(), values.size_in_bytes()) == 0);
+  }
+};
+
+struct MeshBufferReuse {
+  bke::MeshTopologyState topology;
+  int verts_num, materials_num;
+  bool hq_normals, simplify_normals;
+  DRW_MeshCDMask layers;
+  std::string active_uv, default_uv, stencil_uv, active_color, default_color;
+  Map<std::string, SurfaceAttribute> inputs;
+  VectorSet<std::string> attributes;
+
+  /* Only written when the old mesh is being destroyed, possibly by a depsgraph worker. */
+  MeshBufferList buffers;
+  SortedFaceData sorted;
+  gpu::VertBufPtr corner_verts, corner_edges, face_offsets;
+  std::atomic<bool> retired{false};
+
+  MeshBufferReuse(const MeshRenderData &mr, const MeshBatchCache &cache, const bool hq)
+      : topology(*mr.mesh),
+        verts_num(mr.verts_num),
+        materials_num(mr.materials_num),
+        hq_normals(hq),
+        simplify_normals(mr.use_simplify_normals),
+        layers(cache.cd_used),
+        active_uv(mr.mesh->active_uv_map_name()),
+        default_uv(mr.mesh->default_uv_map_name()),
+        stencil_uv(mr.mesh->stencil_uv_map_attribute ? mr.mesh->stencil_uv_map_attribute : ""),
+        active_color(mr.active_color_name ? mr.active_color_name : ""),
+        default_color(mr.default_color_name ? mr.default_color_name : ""),
+        attributes(cache.attr_used)
+  {
+    const bke::AttributeAccessor attrs = mr.mesh->attributes();
+    auto remember = [&](const StringRef name) {
+      inputs.lookup_or_add_cb_as(name, [&]() { return SurfaceAttribute(attrs.lookup(name)); });
+    };
+    for (const char *name :
+         {"position", "sharp_face", "sharp_edge", "custom_normal", "material_index"})
+    {
+      remember(name);
+    }
+    for (const std::string &name : layers.uv) {
+      remember(name);
+    }
+    for (const std::string &name : layers.tan) {
+      remember(name);
+    }
+    for (const std::string &name : attributes) {
+      remember(name);
+    }
+  }
+};
+
+void mesh_buffer_cache_retire(MeshBufferCache &cache)
+{
+  if (const auto reuse = cache.reuse.lock()) {
+    reuse->buffers.vbos = std::move(cache.buff.vbos);
+    reuse->buffers.vbos.remove_if([](const auto item) {
+      const VBOType type = item.key;
+      return !ELEM(type,
+                   VBOType::Position,
+                   VBOType::CornerNormal,
+                   VBOType::UVs,
+                   VBOType::Tangents) &&
+             (type < VBOType::Attr0 || type > VBOType::Attr15);
+    });
+    if (auto tris = cache.buff.ibos.pop_try(IBOType::Tris)) {
+      reuse->buffers.ibos.add_new(IBOType::Tris, std::move(*tris));
+    }
+    reuse->sorted = std::move(cache.face_sorted);
+    reuse->corner_verts = std::move(cache.corner_verts);
+    reuse->corner_edges = std::move(cache.corner_edges);
+    reuse->face_offsets = std::move(cache.face_offsets);
+    reuse->retired.store(true, std::memory_order_release);
+  }
+}
+
+static void reuse_surface_buffers(const MeshRenderData &mr,
+                                  const MeshBatchCache &cache,
+                                  MeshBufferCache &mbc,
+                                  const Scene &scene,
+                                  const Object &object,
+                                  const bool hq,
+                                  const Span<VBOType> requests)
+{
+  const DRWContext *ctx = DRW_context_get();
+  if (!ctx || !ctx->view_data_active ||
+      !ELEM(ctx->mode,
+            DRWContext::VIEWPORT,
+            DRWContext::VIEWPORT_RENDER,
+            DRWContext::VIEWPORT_OFFSCREEN) ||
+      object.mode != OB_MODE_OBJECT || !object.id.orig_id || mr.is_edit_mode || mr.bm ||
+      mr.use_hide || cache.subdiv_cache || cache.surface_blas || cache.surface_blas_requested ||
+      mr.faces_num < 10000 || mr.corners_num != 3 * int64_t(mr.faces_num))
+  {
+    return;
+  }
+  ModifierData *md = BKE_modifiers_findby_type(&object, eModifierType_Nodes);
+  while (md && (md->type != eModifierType_Nodes ||
+                !BKE_modifier_is_enabled(&scene, md, eModifierMode_Realtime)))
+  {
+    md = md->next;
+  }
+  if (!md && !BKE_object_gpu_skinning_modifier(scene, object, false)) {
+    return;
+  }
+  DRWViewData &view = *ctx->view_data_active;
+  const uint id = object.id.orig_id->session_uid;
+  auto current = std::make_shared<MeshBufferReuse>(mr, cache, hq);
+  view.current_mesh_buffers.add_overwrite(id, current);
+  mbc.reuse = current;
+  const auto previous = view.previous_mesh_buffers.pop_try(id);
+  static CLG_LogRef log = {"draw.mesh.reuse"};
+  if (!previous) {
+    return;
+  }
+  MeshBufferReuse &old = **previous;
+  if (!old.retired.load(std::memory_order_acquire) || old.verts_num != mr.verts_num ||
+      !old.topology.same_topology_as(*mr.mesh))
+  {
+    return;
+  }
+  mbc.corner_verts = std::move(old.corner_verts);
+  mbc.corner_edges = std::move(old.corner_edges);
+  mbc.face_offsets = std::move(old.face_offsets);
+  auto unchanged = [&](const StringRef name) {
+    return old.inputs.contains_as(name) &&
+           old.inputs.lookup_as(name).matches(current->inputs.lookup_as(name));
+  };
+  if (old.materials_num == mr.materials_num && unchanged("material_index") &&
+      old.buffers.ibos.contains(IBOType::Tris))
+  {
+    mbc.buff.ibos.add_new(IBOType::Tris, old.buffers.ibos.pop(IBOType::Tris));
+    mbc.face_sorted = std::move(old.sorted);
+  }
+  const bool positions = unchanged("position");
+  /* In simplify mode, requesting tangents changes the normal source. Keep these two
+   * extractions together so ensure_dependency_data sees the original tangent request. */
+  const bool normals = positions && old.hq_normals == hq && !old.simplify_normals &&
+                       !mr.use_simplify_normals && unchanged("sharp_face") &&
+                       unchanged("sharp_edge") && unchanged("custom_normal");
+  const bool aliases = old.active_uv == current->active_uv &&
+                       old.default_uv == current->default_uv;
+  auto reuse = [&](const VBOType type, const bool valid) {
+    if (valid && requests.contains(type) && old.buffers.vbos.contains(type)) {
+      mbc.buff.vbos.add_new(type, old.buffers.vbos.pop(type));
+    }
+  };
+  reuse(VBOType::Position, positions);
+  reuse(VBOType::CornerNormal, normals);
+  const auto same_layers = [&](const auto &a, const auto &b) {
+    return a.as_span() == b.as_span() && std::all_of(a.begin(), a.end(), unchanged);
+  };
+  reuse(VBOType::UVs,
+        aliases && old.stencil_uv == current->stencil_uv &&
+            same_layers(current->layers.uv, old.layers.uv));
+  reuse(VBOType::Tangents,
+        normals && aliases && !old.layers.tan_orco && !current->layers.tan_orco &&
+            same_layers(current->layers.tan, old.layers.tan));
+  if (old.active_color == current->active_color && old.default_color == current->default_color) {
+    for (const int i : current->attributes.index_range()) {
+      const std::string &name = current->attributes[i];
+      reuse(VBOType(int8_t(VBOType::Attr0) + i),
+            name != ".geometry_curvature" && i < old.attributes.size() &&
+                old.attributes[i] == name &&
+                (current->inputs.lookup(name).owner || current->inputs.lookup(name).single) &&
+                unchanged(name));
+    }
+  }
+  CLOG_DEBUG(&log,
+             "%s: reused %d VBOs, %d IBOs (position %d, normal %d, tangent %d, UV %d)",
+             object.id.name + 2,
+             int(mbc.buff.vbos.size()),
+             int(mbc.buff.ibos.size()),
+             int(mbc.buff.vbos.contains(VBOType::Position)),
+             int(mbc.buff.vbos.contains(VBOType::CornerNormal)),
+             int(mbc.buff.vbos.contains(VBOType::Tangents)),
+             int(mbc.buff.vbos.contains(VBOType::UVs)));
+}
+
 void mesh_buffer_cache_create_requested(TaskGraph & /*task_graph*/,
                                         const Scene &scene,
                                         MeshBatchCache &cache,
@@ -128,6 +366,35 @@ void mesh_buffer_cache_create_requested(TaskGraph & /*task_graph*/,
   }
 
   MeshBufferList &buffers = mbc.buff;
+  const bool do_hq_normals = (scene.r.perf_flag & SCE_PERF_HQ_NORMALS) != 0 ||
+                             GPU_use_hq_normals_workaround();
+  std::optional<MeshRenderData> render_data;
+  auto ensure_render_data = [&]() -> MeshRenderData & {
+    if (!render_data) {
+      MeshRenderData &mr = render_data.emplace(mesh_render_data_create(object,
+                                                                       mesh,
+                                                                       is_editmode,
+                                                                       is_paint_mode,
+                                                                       do_final,
+                                                                       do_uvedit,
+                                                                       use_hide,
+                                                                       scene.toolsettings));
+      mr.use_subsurf_fdots = mr.mesh && !mr.mesh->runtime->subsurf_face_dot_tags.is_empty();
+      mr.use_simplify_normals = use_normals_simplify(scene, mr);
+    }
+    return *render_data;
+  };
+  if (do_final && !is_editmode && !is_paint_mode && buffers.vbos.is_empty() &&
+      buffers.ibos.is_empty() && ibo_requests.contains(IBOType::Tris) &&
+      vbo_requests.contains(VBOType::Position))
+  {
+    reuse_surface_buffers(
+        ensure_render_data(), cache, mbc, scene, object, do_hq_normals, vbo_requests);
+  }
+  else {
+    /* Further extractions can change layer order and invalidate the saved input layout. */
+    mbc.reuse.reset();
+  }
 
   Vector<IBOType, 16> ibos_to_create;
   for (const IBOType request : ibo_requests) {
@@ -160,11 +427,7 @@ void mesh_buffer_cache_create_requested(TaskGraph & /*task_graph*/,
   SCOPED_TIMER(__func__);
 #endif
 
-  MeshRenderData mr = mesh_render_data_create(
-      object, mesh, is_editmode, is_paint_mode, do_final, do_uvedit, use_hide, scene.toolsettings);
-
-  mr.use_subsurf_fdots = mr.mesh && !mr.mesh->runtime->subsurf_face_dot_tags.is_empty();
-  mr.use_simplify_normals = use_normals_simplify(scene, mr);
+  MeshRenderData &mr = ensure_render_data();
 
   ensure_dependency_data(
       mr, ibos_to_create, vbos_to_create, !lines_thresholds_to_create.is_empty(), mbc);
@@ -246,9 +509,6 @@ void mesh_buffer_cache_create_requested(TaskGraph & /*task_graph*/,
   }
 
   Array<gpu::VertBufPtr, 16> created_vbos(vbos_to_create.size());
-
-  const bool do_hq_normals = (scene.r.perf_flag & SCE_PERF_HQ_NORMALS) != 0 ||
-                             GPU_use_hq_normals_workaround();
 
   /* These buffers are copied to face corners on the GPU, which is only possible from this thread
    * rather than from the worker threads in the parallel_for_each loop below. */

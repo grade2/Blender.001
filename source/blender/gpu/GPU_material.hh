@@ -42,6 +42,8 @@ struct Image;
 struct ImageUser;
 struct Main;
 struct Material;
+struct NodeTexSky;
+struct Object;
 struct Scene;
 struct bNode;
 struct bNodeTree;
@@ -205,6 +207,9 @@ eGPUMaterialOptimizationStatus GPU_material_optimization_status(GPUMaterial *mat
 uint64_t GPU_material_compilation_timestamp(GPUMaterial *mat);
 
 gpu::UniformBuf *GPU_material_uniform_buffer_get(GPUMaterial *material);
+/** Active Sun inputs in node-tree UBO order, after pruning unused graph branches. */
+Span<const Object *> GPU_material_sun_objects(const GPUMaterial *material);
+void GPU_material_update_sun_directions(GPUMaterial *material, Span<float3> directions);
 /**
  * Create dynamic UBO from parameters
  *
@@ -380,23 +385,76 @@ struct GPUMaterialTexture {
   gpu::Texture **colorband;
   gpu::Texture **sky;
   GPUMaterialImage3D *image_3d = nullptr;
+  /* Only the transmittance sampler owns the descriptor for the three lookups. */
+  struct GPURealtimeSky *realtime_sky = nullptr;
   char sampler_name[32];       /* Name of sampler in GLSL. */
   char tiled_mapping_name[32]; /* Name of tile mapping sampler in GLSL. */
   int users;
   GPUSamplerState sampler_state;
 };
 
+/** One instance in the inlined shader graph. Textures are owned by the EEVEE view,
+ * not by the material (which may be shared between views). */
+struct GPURealtimeSky {
+  float4 weather;  /* Air, aerosols, ozone, ground albedo. */
+  float4 observer; /* Altitude, fallback elevation and azimuth, quality. */
+  float2 disc;
+  const Object *sun;
+  bool use_view;
+  const GPUMaterialTexture *transmittance;
+  const GPUMaterialTexture *scattering;
+  const GPUMaterialTexture *view;
+};
+
+bool GPU_realtime_sky_link(GPUMaterial *material,
+                           bNode *node,
+                           GPUNodeStack *in,
+                           GPUNodeStack *out,
+                           const NodeTexSky &sky,
+                           const float xyz_to_r[3],
+                           const float xyz_to_g[3],
+                           const float xyz_to_b[3]);
+
 ListBaseT<GPUMaterialAttribute> GPU_material_attributes(const GPUMaterial *material);
 ListBaseT<GPUMaterialTexture> GPU_material_textures(GPUMaterial *material);
+
+enum class GPUBoneOutput : uint8_t {
+  None,
+  HEAD,
+  TAIL,
+  X_AXIS,
+  Y_AXIS,
+  Z_AXIS,
+  ROTATION,
+  SCALE,
+  EXISTS,
+  POSE_X,
+  POSE_Y,
+  POSE_Z,
+  REST_X,
+  REST_Y,
+  REST_Z,
+  REST_HEAD,
+};
+
+struct GPUBoneAttribute {
+  /* Never retain pointers into the evaluated dependency graph in a compiled material. */
+  uint32_t armature_uid = 0; /* Zero: use the armature of the drawn object. */
+  uint8_t space = 0;
+  GPUBoneOutput output = GPUBoneOutput::None;
+
+  bool operator==(const GPUBoneAttribute &) const = default;
+};
 
 struct GPUUniformAttr {
   GPUUniformAttr *next, *prev;
 
   /* Meaningful part of the attribute set key. */
   char name[/*MAX_CUSTOMDATA_LAYER_NAME*/ 68];
-  /** Hash of `name[MAX_CUSTOMDATA_LAYER_NAME] + use_dupli`. */
+  /** Key includes the bone binding for pose attributes. */
   uint32_t hash_code;
   bool use_dupli;
+  GPUBoneAttribute bone;
 
   /* Helper fields used by code generation. */
   short id;
@@ -636,6 +694,7 @@ GPUNodeLink *GPU_shading_data();
 GPUNodeLink *GPU_kernel_globals();
 GPUNodeLink *GPU_constant(const float *num);
 GPUNodeLink *GPU_uniform(const float *num);
+GPUNodeLink *GPU_uniform_sun_direction(const Object *object);
 GPUNodeLink *GPU_constant(const int *num);
 GPUNodeLink *GPU_uniform(const int *num);
 GPUNodeLink *GPU_constant(const bool *num);
@@ -660,7 +719,8 @@ GPUNodeLink *GPU_attribute_with_default(GPUMaterial *mat,
 GPUNodeLink *GPU_uniform_attribute(GPUMaterial *mat,
                                    const char *name,
                                    bool use_dupli,
-                                   uint32_t *r_hash);
+                                   uint32_t *r_hash,
+                                   GPUBoneAttribute bone = {});
 GPUNodeLink *GPU_layer_attribute(GPUMaterial *mat, const char *name);
 GPUNodeLink *GPU_image(GPUMaterial *mat,
                        Image *ima,

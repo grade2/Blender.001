@@ -123,10 +123,13 @@ set(SRC
   engines/eevee/eevee_pipeline.cc
   engines/eevee/eevee_precompute.cc
   engines/eevee/eevee_raytrace.cc
+  engines/eevee/eevee_realtime_sky.cc
   engines/eevee/eevee_renderbuffers.cc
   engines/eevee/eevee_sampling.cc
   engines/eevee/eevee_shader.cc
   engines/eevee/eevee_shadow.cc
+  engines/eevee/eevee_skinning.cc
+  engines/eevee/eevee_skinning.hh
   engines/eevee/eevee_subsurface.cc
   engines/eevee/eevee_sync.cc
   engines/eevee/eevee_velocity.cc
@@ -224,6 +227,7 @@ set(SRC
   engines/eevee/eevee_pipeline.hh
   engines/eevee/eevee_precompute.hh
   engines/eevee/eevee_raytrace.hh
+  engines/eevee/eevee_realtime_sky.hh
   engines/eevee/eevee_renderbuffers.hh
   engines/eevee/eevee_sampling.hh
   engines/eevee/eevee_shader.hh
@@ -471,6 +475,7 @@ set(SHADER_SRC_EEVEE
   engines/eevee/shaders/eevee_ray_trace.bsl.hh
   engines/eevee/shaders/eevee_ray_trace_screen_lib.bsl.hh
   engines/eevee/shaders/eevee_ray_types_lib.bsl.hh
+  engines/eevee/shaders/eevee_realtime_sky.bsl.hh
   engines/eevee/shaders/eevee_renderpass.bsl.hh
   engines/eevee/shaders/eevee_renderpass_clear.bsl.hh
   engines/eevee/shaders/eevee_reverse_z_lib.bsl.hh
@@ -512,6 +517,7 @@ set(SHADER_SRC_EEVEE
   engines/eevee/shaders/eevee_uniform.bsl.hh
   engines/eevee/shaders/eevee_utility_tx.bsl.hh
   engines/eevee/shaders/eevee_velocity.bsl.hh
+  engines/eevee/shaders/eevee_skinning.bsl.hh
   engines/eevee/shaders/eevee_vertex_field.bsl.hh
   engines/eevee/shaders/eevee_volume.bsl.hh
   engines/eevee/shaders/eevee_volume_lib.bsl.hh

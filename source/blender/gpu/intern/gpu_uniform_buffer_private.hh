@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "BLI_span.hh"
 #include "BLI_sys_types.hh"
 
 namespace blender::gpu {
@@ -49,6 +50,14 @@ class UniformBuf {
   void attach_data(void *data)
   {
     data_ = data;
+  }
+
+  void update_or_defer(Span<char> data);
+
+  /** Initial data before the first bind, for materials with animated parameters. */
+  Span<char> attached_data() const
+  {
+    return {static_cast<const char *>(data_), int64_t(size_in_bytes_)};
   }
 };
 

@@ -86,6 +86,7 @@
 #include "eevee_ray_trace.bsl.hh"                    /* IWYU pragma: export */
 #include "eevee_ray_trace_screen_lib.bsl.hh"         /* IWYU pragma: export */
 #include "eevee_ray_types_lib.bsl.hh"                /* IWYU pragma: export */
+#include "eevee_realtime_sky.bsl.hh"                 /* IWYU pragma: export */
 #include "eevee_renderpass.bsl.hh"                   /* IWYU pragma: export */
 #include "eevee_renderpass_clear.bsl.hh"             /* IWYU pragma: export */
 #include "eevee_reverse_z_lib.bsl.hh"                /* IWYU pragma: export */

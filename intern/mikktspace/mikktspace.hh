@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstring>
 #include <unordered_map>
 
 #ifdef WITH_TBB
@@ -144,7 +145,27 @@ template<typename Mesh> class Mikktspace {
  public:
   Mikktspace(Mesh &mesh_) : mesh(mesh_) {}
 
-  void genTangSpace()
+  /* Optional, caller-owned storage for repeated evaluation of a triangle mesh. The
+   * mesh and its attribute buffers may be replaced between evaluations. */
+  struct TriangleCache {
+    struct Input {
+      float3 position, normal, uv;
+    };
+    struct Face {
+      std::array<uint, 3> vertices, group;
+      bool groupWithAny, orientPreserving;
+    };
+    std::vector<std::array<Input, 3>> inputs;
+    std::vector<Face> faces;
+    std::vector<Group> groups;
+
+    static size_t maxBytes(size_t facesNum)
+    {
+      return facesNum * (sizeof(Input) * 3 + sizeof(Face) + sizeof(Group) * 3);
+    }
+  };
+
+  void genTangSpace(TriangleCache *triangleCache = nullptr)
   {
     nrFaces = uint(mesh.GetNumFaces());
 
@@ -155,6 +176,11 @@ template<typename Mesh> class Mikktspace {
     nrThreads = 1;
     isParallel = false;
 #endif
+
+    if (triangleCache && sameInputs(*triangleCache)) {
+      writeTriangleTangents(*triangleCache);
+      return;
+    }
 
     // make an initial triangle --> face index list
     generateInitialVerticesIndexList();
@@ -180,6 +206,11 @@ template<typename Mesh> class Mikktspace {
     else {
       // evaluate triangle level attributes and neighbor list
       initTriangle();
+
+      if (triangleCache && nrTriangles == totalTriangles && nrTriangles == nrFaces) {
+        generateCachedTSpaces(*triangleCache);
+        return;
+      }
 
       // match up edge pairs
       buildNeighbors();
@@ -808,7 +839,7 @@ template<typename Mesh> class Mikktspace {
     }
   }
 
-  void generateTSpaces()
+  void accumulateGroups()
   {
     if (isParallel) {
       runParallel(0u, nrTriangles, [&](uint t) { accumulateTSpaces<true>(t); });
@@ -823,6 +854,11 @@ template<typename Mesh> class Mikktspace {
     for (Group &group : groups) {
       group.normalizeTSpace();
     }
+  }
+
+  void generateTSpaces()
+  {
+    accumulateGroups();
 
     tSpaces.resize(nrTSpaces);
 
@@ -842,6 +878,110 @@ template<typename Mesh> class Mikktspace {
         tSpaces[offset + faceVertex].accumulateGroup(group);
       }
     }
+  }
+
+  typename TriangleCache::Input cornerInput(uint t, uint i)
+  {
+    return {mesh.GetPosition(t, i), mesh.GetNormal(t, i), mesh.GetTexCoord(t, i)};
+  }
+
+  bool sameInputs(const TriangleCache &cache)
+  {
+    if (cache.inputs.size() != nrFaces) {
+      return false;
+    }
+    std::atomic<bool> same(true);
+    runParallel(0u, nrFaces, [&](uint t) {
+      if (!same.load(std::memory_order_relaxed)) {
+        return;
+      }
+      for (uint i = 0; i < 3; i++) {
+        const auto input = cornerInput(t, i);
+        if (std::memcmp(&input, &cache.inputs[t][i], sizeof(input)) != 0) {
+          same.store(false, std::memory_order_relaxed);
+          break;
+        }
+      }
+    });
+    return same.load();
+  }
+
+  bool sameGroups(const TriangleCache &cache)
+  {
+    if (cache.faces.size() != nrTriangles) {
+      return false;
+    }
+    std::atomic<bool> same(true);
+    runParallel(0u, nrTriangles, [&](uint t) {
+      const auto &a = cache.faces[t];
+      const Triangle &b = triangles[t];
+      if (a.groupWithAny != b.groupWithAny ||
+          (!a.groupWithAny && a.orientPreserving != b.orientPreserving))
+      {
+        same.store(false, std::memory_order_relaxed);
+        return;
+      }
+      /* Parallel welding can pick different representatives. Each partition must
+       * map into the other in both directions, detecting both merges and splits. */
+      for (uint i = 0; i < 3; i++) {
+        uint f, v;
+        unpack_index(f, v, a.vertices[i]);
+        if (triangles[f].vertices[v] != b.vertices[i]) {
+          same.store(false, std::memory_order_relaxed);
+          return;
+        }
+        unpack_index(f, v, b.vertices[i]);
+        if (cache.faces[f].vertices[v] != a.vertices[i]) {
+          same.store(false, std::memory_order_relaxed);
+          return;
+        }
+      }
+    });
+    return same.load();
+  }
+
+  void writeTriangleTangents(const TriangleCache &cache)
+  {
+    /* Each face corner is written exactly once, unlike quads and triangulated n-gons. */
+    runParallel(0u, nrFaces, [&](uint t) {
+      for (uint i = 0; i < 3; i++) {
+        TSpace space;
+        const uint id = cache.faces[t].group[i];
+        if (id != UNSET_ENTRY) {
+          space.accumulateGroup(cache.groups[id]);
+        }
+        mesh.SetTangentSpace(t, i, space.tangent, space.orientPreserving);
+      }
+    });
+  }
+
+  void generateCachedTSpaces(TriangleCache &cache)
+  {
+    if (sameGroups(cache)) {
+      groups.swap(cache.groups);
+      for (Group &group : groups) {
+        group.tangent = float3(0.0f);
+      }
+      runParallel(0u, nrTriangles, [&](uint t) { triangles[t].group = cache.faces[t].group; });
+    }
+    else {
+      buildNeighbors();
+      build4RuleGroups();
+      cache.faces.resize(nrTriangles);
+      runParallel(0u, nrTriangles, [&](uint t) {
+        const Triangle &tri = triangles[t];
+        cache.faces[t] = {tri.vertices, tri.group, tri.groupWithAny, tri.orientPreserving};
+      });
+    }
+    accumulateGroups();
+    cache.groups.swap(groups);
+    cache.inputs.resize(nrFaces);
+    runParallel(0u, nrFaces, [&](uint t) {
+      for (uint i = 0; i < 3; i++) {
+        cache.inputs[t][i] = cornerInput(t, i);
+      }
+    });
+    writeTriangleTangents(cache);
   }
 };
 

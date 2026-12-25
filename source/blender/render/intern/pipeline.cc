@@ -422,7 +422,10 @@ void RE_ReleaseResultImageViews(Render *re, RenderResult *rr)
   }
 }
 
-void RE_AcquireResultImage(Render *re, RenderResult *rr, const int view_id)
+void RE_AcquireResultImage(Render *re,
+                           RenderResult *rr,
+                           const int view_id,
+                           const bool use_compositor_preview)
 {
   *rr = RenderResult();
 
@@ -447,12 +450,19 @@ void RE_AcquireResultImage(Render *re, RenderResult *rr, const int view_id)
        *
        * The thread safety is ensured via the `re->resultmutex`. */
       rr->ibuf = rv->ibuf;
+      if (use_compositor_preview && !rr->ibuf) {
+        const auto preview = re->compositor_preview.find(rv->name);
+        if (preview != re->compositor_preview.end()) {
+          rr->ibuf = preview->second.get();
+          rr->have_combined = true;
+        }
+      }
 
       /* active layer */
       rl = render_get_single_layer(re, re->result);
 
       if (rl) {
-        if (rv->ibuf == nullptr) {
+        if (rr->ibuf == nullptr) {
           rr->ibuf = RE_RenderLayerGetPassImBuf(rl, RE_PASSNAME_COMBINED, rv->name);
         }
       }
@@ -2548,6 +2558,23 @@ static void configure_compositor_frame_buffer_checkpoint(compositor::FrameBuffer
   store.set_checkpoint_path(path);
 }
 
+/* The display timer may fire only after the next frame has replaced the render result.
+ * Retain just the completed view buffers, never the render layers or passes. */
+static void render_animation_preview_update(Render *re, const bool keep_output)
+{
+  BLI_rw_mutex_lock(&re->resultmutex, THREAD_LOCK_WRITE);
+  re->compositor_preview.clear();
+  if (keep_output && re->result && re->result->have_combined) {
+    for (RenderView &view : re->result->views) {
+      if (view.ibuf) {
+        IMB_refImBuf(view.ibuf);
+        re->compositor_preview.emplace(view.name, Render::PreviewBuffer(view.ibuf, IMB_freeImBuf));
+      }
+    }
+  }
+  BLI_rw_mutex_unlock(&re->resultmutex);
+}
+
 void RE_RenderAnim(Render *re,
                    Main *bmain,
                    Scene *scene,
@@ -2641,6 +2668,8 @@ void RE_RenderAnim(Render *re,
   G.is_rendering = true;
 
   re->flag |= R_ANIMATION;
+  const bool preview = !G.background && !re->display_shared &&
+                       re->display->display_update_cb != result_rcti_nothing;
   DEG_graph_id_tag_update(re->main, re->pipeline_depsgraph, &re->scene->id, ID_RECALC_AUDIO_MUTE);
 
   compositor::FrameBufferStore frame_buffer_store;
@@ -2782,6 +2811,10 @@ void RE_RenderAnim(Render *re,
             nullptr;
     const bool history_complete = do_render_full_pipeline(re, store);
     totrendered++;
+    if (preview && !G.is_break) {
+      render_animation_preview_update(re, !RE_seq_render_active(scene, &re->r) &&
+                                              scene_has_compositor_output(*re->pipeline_scene_eval));
+    }
 
     const bool should_write = !(re->flag & R_SKIP_WRITE);
     bool is_written = false;
@@ -2846,6 +2879,9 @@ void RE_RenderAnim(Render *re,
     }
   }
 
+  if (preview) {
+    render_animation_preview_update(re, false);
+  }
   /* end movie */
   if (is_movie && do_write_file) {
     re_movie_free_all(re);

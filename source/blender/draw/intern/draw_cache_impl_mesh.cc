@@ -225,6 +225,10 @@ static void mesh_cd_calc_used_gpu_layers(const Object &object,
       }
 
       StringRef name = gpu_attr.name;
+      if (gpu_attr.type == CD_AUTO_FROM_NAME && name == ".geometry_curvature") {
+        drw_attributes_add_request(r_attributes, name);
+        continue;
+      }
 
       if (gpu_attr.type == CD_TANGENT) {
         if (name.is_empty()) {
@@ -653,6 +657,9 @@ static void mesh_batch_cache_clear(MeshBatchCache &cache)
 
 void DRW_mesh_batch_cache_free(draw::MeshBatchCache *batch_cache)
 {
+  if (!batch_cache->is_dirty && !batch_cache->subdiv_cache && !batch_cache->surface_blas) {
+    mesh_buffer_cache_retire(batch_cache->final);
+  }
   mesh_batch_cache_clear(*batch_cache);
   MEM_delete(batch_cache);
 }
@@ -824,6 +831,7 @@ Span<Batch *> DRW_mesh_batch_cache_get_surface_shaded(Object &object,
   BLI_assert(materials.size() == cache.mat_len);
 
   mesh_batch_cache_request_surface_batches(mesh, cache);
+
   return cache.surface_per_mat;
 }
 

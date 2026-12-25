@@ -10,8 +10,12 @@
 
 #include "MEM_guardedalloc.h"
 
+#include "BLI_hash.hh"
 #include "BLI_math_geom_c.hh"
 #include "BLI_math_vector_c.hh"
+#include "BLI_memory_cache.hh"
+#include "BLI_memory_counter.hh"
+#include "BLI_memory_utils.hh"
 #include "BLI_task.hh"
 
 #include "BKE_mesh_tangent.hh"
@@ -26,6 +30,70 @@
  * \{ */
 
 namespace blender::bke::mesh {
+
+/* A bucket is only a reuse hint. MikkTSpace checks the actual corner inputs and welded
+ * connectivity before reusing anything, even for unrelated meshes with the same key. */
+template<typename MeshT> struct TangentCacheKey : GenericKey {
+  int64_t faces_num;
+  uint64_t bucket;
+
+  uint64_t hash() const override
+  {
+    return get_default_hash(faces_num, bucket);
+  }
+
+  bool equal_to(const GenericKey &other) const override
+  {
+    const auto *key = dynamic_cast<const TangentCacheKey *>(&other);
+    return key && key->faces_num == faces_num && key->bucket == bucket;
+  }
+
+  std::unique_ptr<GenericKey> to_storable() const override
+  {
+    return std::make_unique<TangentCacheKey>(*this);
+  }
+};
+
+template<typename MeshT> struct TangentCacheValue : memory_cache::CachedValue {
+  mutable std::atomic_flag in_use = ATOMIC_FLAG_INIT;
+  mutable typename mikk::Mikktspace<MeshT>::TriangleCache cache;
+  int64_t capacity;
+
+  void count_memory(MemoryCounter &memory) const override
+  {
+    memory.add(capacity);
+  }
+};
+
+template<typename MeshT> static void calc_uv_tangents_mikk(MeshT &mesh, const int64_t layer)
+{
+  mikk::Mikktspace<MeshT> mikk(mesh);
+  const int64_t faces_num = mesh.faces.size();
+  if (faces_num <= 10000 || mesh.corner_verts.size() != faces_num * 3 || mesh.uv_map.is_empty()) {
+    mikk.genTangSpace();
+    return;
+  }
+
+  /* Do not key by animated positions, normals or UVs. Partition by topology samples and
+   * layer index so layers evaluated in parallel normally have independent storage. */
+  TangentCacheKey<MeshT> key;
+  key.faces_num = faces_num;
+  key.bucket = get_default_hash(
+      layer, mesh.corner_verts.first(), mesh.corner_verts[faces_num], mesh.corner_verts.last());
+  using Value = TangentCacheValue<MeshT>;
+  const auto entry = memory_cache::get<Value>(key, [&]() {
+    auto value = std::make_unique<Value>();
+    value->capacity = int64_t(value->cache.maxBytes(size_t(faces_num)));
+    return value;
+  });
+  /* Do not block a task scheduler worker when two extractions use the same bucket. */
+  if (entry->in_use.test_and_set(std::memory_order_acquire)) {
+    mikk.genTangSpace();
+    return;
+  }
+  BLI_SCOPED_DEFER([&] { entry->in_use.clear(std::memory_order_release); });
+  mikk.genTangSpace(&entry->cache);
+}
 
 struct MeshToTangentQuadsTris {
   Span<float3> positions;
@@ -90,8 +158,6 @@ void calc_uv_tangent_tris_quads(const Span<float3> vert_positions,
   mesh_to_tangent.uv_map = uv_map;
   mesh_to_tangent.tangents = results;
 
-  mikk::Mikktspace<MeshToTangentQuadsTris> mikk(mesh_to_tangent);
-
   /* First check we do have a tris/quads only mesh. */
   for (const int64_t i : faces.index_range()) {
     if (faces[i].size() > 4) {
@@ -101,7 +167,7 @@ void calc_uv_tangent_tris_quads(const Span<float3> vert_positions,
     }
   }
 
-  mikk.genTangSpace();
+  calc_uv_tangents_mikk(mesh_to_tangent, 0);
 }
 
 /** \} */
@@ -337,8 +403,7 @@ Array<Array<float4>> calc_uv_tangents(const Span<float3> vert_positions,
       results[i].reinitialize(corner_verts.size());
       mesh2tangent.tangents = results[i];
 
-      mikk::Mikktspace<SGLSLMeshToTangent> mikk(mesh2tangent);
-      mikk.genTangSpace();
+      calc_uv_tangents_mikk(mesh2tangent, i);
     }
   });
 

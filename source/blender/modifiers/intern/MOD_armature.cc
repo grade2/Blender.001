@@ -20,11 +20,13 @@
 
 #include "BKE_action.hh"
 #include "BKE_armature.hh"
+#include "BKE_context.hh"
 #include "BKE_deform.hh"
 #include "BKE_editmesh.hh"
 #include "BKE_lib_query.hh"
 #include "BKE_mesh.hh"
 #include "BKE_modifier.hh"
+#include "BKE_scene.hh"
 
 #include "UI_interface_layout.hh"
 #include "UI_resources.hh"
@@ -80,6 +82,10 @@ static void foreach_ID_link(ModifierData *md, Object *ob, IDWalkFunc walk, void 
 static void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ctx)
 {
   ArmatureModifierData *amd = reinterpret_cast<ArmatureModifierData *>(md);
+  if (ctx->object->type == OB_MESH && (amd->deformflag & ARM_DEF_GPU_SKINNING)) {
+    /* Switching to or from Cycles changes whether the evaluated mesh includes the pose. */
+    DEG_add_scene_relation(ctx->node, ctx->scene, DEG_SCENE_COMP_PARAMETERS, "Armature Modifier");
+  }
   if (amd->object != nullptr) {
     /* If not using envelopes,
      * create relations to individual bones for more rigging flexibility. */
@@ -203,7 +209,7 @@ static void deform_matrices(ModifierData *md,
                                        mesh);
 }
 
-static void panel_draw(const bContext * /*C*/, Panel *panel)
+static void panel_draw(const bContext *C, Panel *panel)
 {
   ui::Layout &layout = *panel->layout;
 
@@ -218,6 +224,11 @@ static void panel_draw(const bContext * /*C*/, Panel *panel)
   ui::Layout *col = &layout.column(true);
   col->prop(ptr, "use_deform_preserve_volume", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   col->prop(ptr, "use_multi_modifier", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  if (static_cast<const Object *>(ob_ptr.data)->type == OB_MESH &&
+      !BKE_scene_uses_cycles(CTX_data_scene(C)))
+  {
+    col->prop(ptr, "use_gpu_skinning", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  }
 
   col = &layout.column(true, IFACE_("Bind To"));
   col->prop(ptr, "use_vertex_groups", UI_ITEM_NONE, IFACE_("Vertex Groups"), ICON_NONE);

@@ -250,6 +250,7 @@ void Instance::init(const int2 &output_res,
 
   sampling.init(scene);
   camera.init();
+  depth_of_field.init();
   film.init(output_res, output_rect);
   const int transparency_noise = scene->eevee.transparency_dither_noise;
   if (is_viewport() && pipelines.data.transparency_noise != transparency_noise) {
@@ -263,7 +264,6 @@ void Instance::init(const int2 &output_res,
   ambient_occlusion.init();
   velocity.init();
   raytracing.init();
-  depth_of_field.init();
   shadows.init();
   motion_blur.init();
   main_view.init();
@@ -340,6 +340,7 @@ void Instance::init_light_bake(Depsgraph *depsgraph, draw::Manager *manager)
 
   sampling.init(scene);
   camera.init();
+  depth_of_field.init();
   /* Film isn't used but init to avoid side effects in other module. */
   rcti empty_rect{0, 0, 0, 0};
   film.init(int2(1), &empty_rect);
@@ -347,7 +348,6 @@ void Instance::init_light_bake(Depsgraph *depsgraph, draw::Manager *manager)
   ambient_occlusion.init();
   velocity.init();
   raytracing.init();
-  depth_of_field.init();
   shadows.init();
   motion_blur.init();
   main_view.init();
@@ -400,6 +400,7 @@ void Instance::begin_sync()
     return;
   }
 
+  sync.skinning.begin_sync();
   material_frame_buffer.begin_sync();
   materials.begin_sync();
   velocity.begin_sync(); /* NOTE: Also syncs camera. */
@@ -520,6 +521,10 @@ void Instance::end_sync()
     sampling.reset();
   }
 
+  sync.skinning.end_sync();
+  if (is_image_render) {
+    velocity.geometry_steps_fill();
+  }
   velocity.end_sync();
   volume.end_sync();  /* Needs to be before shadows. */
   shadows.end_sync(); /* Needs to be before lights. */
@@ -546,8 +551,6 @@ void Instance::render_sync()
       render, depsgraph, [this](draw::ObjectRef &ob_ref, RenderEngine *, Depsgraph *) {
         this->object_sync(ob_ref, *this->manager);
       });
-
-  velocity.geometry_steps_fill();
 
   end_sync();
 

@@ -545,6 +545,14 @@ int BKE_modifiers_get_cage_index(const Scene *scene,
  * This should work for multiple armatures per object.
  */
 Object *BKE_modifiers_is_deformed_by_armature(Object *ob);
+/** First bound armature in stack order, then the armature parent. Independent of selection. */
+Object *BKE_object_shader_armature(const Object *ob);
+/** Experimental option in ArmatureModifierData::deformflag, not bArmature::deformflag. */
+constexpr short ARM_DEF_GPU_SKINNING = (1 << 5);
+/** Return the final enabled modifier if EEVEE should deform the evaluated mesh at draw time. */
+const ArmatureModifierData *BKE_object_gpu_skinning_modifier(const Scene &scene,
+                                                             const Object &ob,
+                                                             bool use_render);
 Object *BKE_modifiers_is_deformed_by_meshdeform(Object *ob);
 /**
  * Takes an object and returns its first selected lattice, else just its lattice.
