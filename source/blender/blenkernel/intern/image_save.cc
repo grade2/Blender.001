@@ -49,6 +49,8 @@
 
 #include "CLG_log.h"
 
+#include "image_intern.hh"
+
 namespace blender {
 
 static CLG_LogRef LOG = {"image"};
@@ -80,6 +82,21 @@ static void image_multilayer_format_verify_depth(const Image *ima, ImageFormatDa
   }
 }
 
+/* A render result image showing a render output file uses the runtime image
+ * datablock used to load that file. */
+static bool image_save_render_output_resolve(Image *&ima,
+                                             ImageUser *&iuser,
+                                             ImageUser &r_output_iuser)
+{
+  Image *output_ima = image_render_output_image_user(ima, iuser, r_output_iuser);
+  if (output_ima == nullptr) {
+    return false;
+  }
+  ima = output_ima;
+  iuser = &r_output_iuser;
+  return true;
+}
+
 bool BKE_image_save_options_init(ImageSaveOptions *opts,
                                  Main *bmain,
                                  Scene *scene,
@@ -95,16 +112,22 @@ bool BKE_image_save_options_init(ImageSaveOptions *opts,
     iuser = &save_iuser;
   }
 
+  ImageUser output_iuser;
+  const bool is_render_output = image_save_render_output_resolve(ima, iuser, output_iuser);
+
   *opts = ImageSaveOptions{};
 
   opts->bmain = bmain;
   opts->scene = scene;
-  opts->save_as_render = ima->source == IMA_SRC_VIEWER || save_as_render;
 
   BKE_image_format_init(&opts->im_format);
 
   void *lock;
   ImBuf *ibuf = BKE_image_acquire_ibuf(ima, iuser, &lock);
+
+  /* Renders are saved with view transform by default, except render output files
+   * that already have it applied. */
+  opts->save_as_render = (ima->source == IMA_SRC_VIEWER || save_as_render) && !is_render_output;
 
   if (ibuf) {
     const char *ima_colorspace = ima->colorspace_settings.name;
@@ -235,6 +258,7 @@ void BKE_image_save_options_update(ImageSaveOptions *opts, const Image *image)
   if (opts->save_as_render) {
     if (!opts->prev_save_as_render) {
       if (ELEM(image->type, IMA_TYPE_R_RESULT, IMA_TYPE_COMPOSITE)) {
+        BKE_image_format_free(&opts->im_format);
         BKE_image_format_init_for_write(&opts->im_format, opts->scene, nullptr);
       }
       else {
@@ -764,6 +788,9 @@ bool BKE_image_save(
     BKE_image_user_default(&save_iuser);
     iuser = &save_iuser;
   }
+
+  ImageUser output_iuser;
+  image_save_render_output_resolve(ima, iuser, output_iuser);
 
   bool colorspace_changed = false;
 
@@ -1596,30 +1623,37 @@ bool BKE_image_render_write(ReportList *reports,
         BKE_scene_multiview_view_filepath_get(&scene->r, filepath_basis, rv->name, filepath);
       }
 
-      bool view_ok;
+      bool ok_view = true;
+
       if (is_exr_rr) {
-        view_ok = BKE_image_render_write_exr(reports, rr, filepath, &image_format, rv->name, nullptr);
-        image_render_print_save_message(reports, filepath, view_ok, errno);
+        ok_view = BKE_image_render_write_exr(
+            reports, rr, filepath, &image_format, rv->name, nullptr);
+        image_render_print_save_message(reports, filepath, ok_view, errno);
 
         /* optional preview images for exr */
-        if (view_ok && (image_format.flag & R_IMF_FLAG_PREVIEW_JPG)) {
-          ImageFormatData preview_format = image_format;
-          preview_format.imtype = R_IMF_IMTYPE_JPEG90;
-          preview_format.depth = R_IMF_CHAN_DEPTH_8;
+        if (ok_view && (image_format.flag & R_IMF_FLAG_PREVIEW_JPG)) {
+          /* Restored after writing the preview, for the EXR of the next view. */
+          const char exr_imtype = image_format.imtype;
+          const eImageFormatDepth exr_depth = image_format.depth;
+          image_format.imtype = R_IMF_IMTYPE_JPEG90;
+          image_format.depth = R_IMF_CHAN_DEPTH_8;
 
           if (BLI_path_extension_check(filepath, ".exr")) {
             filepath[strlen(filepath) - 4] = 0;
           }
-          BKE_image_path_ext_from_imformat_ensure(filepath, &preview_format);
+          BKE_image_path_ext_from_imformat_ensure(filepath, &image_format);
 
-          ImBuf *ibuf = RE_render_result_rect_to_ibuf(rr, &preview_format, dither, view_id);
+          ImBuf *ibuf = RE_render_result_rect_to_ibuf(rr, &image_format, dither, view_id);
           ibuf->color_mode = ImColorMode::RGB;
-          IMB_colormanagement_imbuf_for_write(ibuf, save_as_render, false, &preview_format);
+          IMB_colormanagement_imbuf_for_write(ibuf, save_as_render, false, &image_format);
 
-          view_ok = image_render_write_stamp_test(
-              reports, scene, rr, ibuf, filepath, &preview_format, stamp);
+          ok_view = image_render_write_stamp_test(
+              reports, scene, rr, ibuf, filepath, &image_format, stamp);
 
           IMB_freeImBuf(ibuf);
+
+          image_format.imtype = exr_imtype;
+          image_format.depth = exr_depth;
         }
       }
       else {
@@ -1627,13 +1661,14 @@ bool BKE_image_render_write(ReportList *reports,
 
         IMB_colormanagement_imbuf_for_write(ibuf, save_as_render, false, &image_format);
 
-        view_ok = image_render_write_stamp_test(
+        ok_view = image_render_write_stamp_test(
             reports, scene, rr, ibuf, filepath, &image_format, stamp);
 
         /* imbuf knows which rects are not part of ibuf */
         IMB_freeImBuf(ibuf);
       }
-      ok &= view_ok;
+
+      ok &= ok_view;
     }
   }
   else { /* R_IMF_VIEWS_STEREO_3D */
@@ -1644,7 +1679,6 @@ bool BKE_image_render_write(ReportList *reports,
 
     if (image_format.imtype == R_IMF_IMTYPE_MULTILAYER) {
       printf("Stereo 3D not supported for MultiLayer image: %s\n", filepath);
-      ok = false;
     }
     else {
       ImBuf *ibuf_arr[3] = {nullptr};

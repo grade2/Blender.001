@@ -9,7 +9,6 @@
  */
 
 #include <cstdio>
-#include <string>
 #include <type_traits>
 #include <variant>
 
@@ -19,9 +18,9 @@
 
 #include "BLI_assert.hh"
 #include "BLI_ghash.hh"
-#include "BLI_hash_c.hh"
 #include "BLI_listbase.hh"
 #include "BLI_memory_utils.hh"
+#include "BLI_set.hh"
 #include "BLI_stack.hh"
 #include "BLI_string.hh"
 #include "BLI_utildefines.hh"
@@ -29,52 +28,116 @@
 #include "BKE_image.hh"
 #include "BKE_node.hh"
 #include "BKE_node_runtime.hh"
-#include "BKE_texture_3d.hh"
 
-#include "GPU_capabilities.hh"
 #include "GPU_texture.hh"
 #include "GPU_vertex_format.hh"
 
 #include "gpu_material_library.hh"
 #include "gpu_node_graph.hh"
-#include "gpu_vertex_field_graph.hh"
 
 namespace blender {
 
 /* Node Link Functions */
 
-static GPUInputConstantData gpu_input_constant_data_from_link(const GPUNodeLink *link,
-                                                              const GPUType type)
+#ifndef NDEBUG
+static bool gpu_constant_data_matches_type(const GPUInputConstantData &data, const GPUType type)
 {
   switch (type) {
     case GPU_FLOAT:
-      return *std::get<const float *>(link->data);
+      return std::holds_alternative<float>(data);
     case GPU_VEC2:
-      return float2(std::get<const float *>(link->data));
+      return std::holds_alternative<float2>(data);
     case GPU_VEC3:
-      return float3(std::get<const float *>(link->data));
+      return std::holds_alternative<float3>(data);
     case GPU_VEC4:
-      return float4(std::get<const float *>(link->data));
+      return std::holds_alternative<float4>(data);
     case GPU_MAT3:
-      return float3x3(std::get<const float *>(link->data));
+      return std::holds_alternative<float3x3>(data);
     case GPU_MAT4:
-      return float4x4(std::get<const float *>(link->data));
+      return std::holds_alternative<float4x4>(data);
     case GPU_INT:
-      return *std::get<const int *>(link->data);
+      return std::holds_alternative<int>(data);
     case GPU_INT2:
-      return int2(std::get<const int *>(link->data));
+      return std::holds_alternative<int2>(data);
     case GPU_INT3:
-      return int3(std::get<const int *>(link->data));
+      return std::holds_alternative<int3>(data);
     case GPU_INT4:
-      return int4(std::get<const int *>(link->data));
+      return std::holds_alternative<int4>(data);
     case GPU_BOOL:
-      return *std::get<const bool *>(link->data);
+      return std::holds_alternative<bool>(data);
+    default:
+      return false;
+  }
+}
+
+static bool gpu_node_link_matches_param_type(const GPUNodeLink &link, const GPUType type)
+{
+  if (!ELEM(link.link_type, GPU_NODE_LINK_CONSTANT, GPU_NODE_LINK_UNIFORM)) {
+    return true;
+  }
+  if (type == GPU_CLOSURE) {
+    return link.link_type == GPU_NODE_LINK_CONSTANT;
+  }
+  return gpu_constant_data_matches_type(link.data, type);
+}
+#endif
+
+static bool gpu_node_link_is_consumable(const GPUNodeLink *link)
+{
+  return link != nullptr && link->link_type != GPU_NODE_LINK_OUTPUT && link->socket == nullptr;
+}
+
+static void gpu_node_link_free_unconsumed(GPUNodeLink *link)
+{
+  switch (link->link_type) {
+    case GPU_NODE_LINK_ATTR:
+      if (link->attr != nullptr) {
+        link->attr->users--;
+      }
+      break;
+    case GPU_NODE_LINK_UNIFORM_ATTR:
+      if (link->uniform_attr != nullptr) {
+        link->uniform_attr->users--;
+      }
+      break;
+    case GPU_NODE_LINK_LAYER_ATTR:
+      if (link->layer_attr != nullptr) {
+        link->layer_attr->users--;
+      }
+      break;
+    case GPU_NODE_LINK_IMAGE:
+    case GPU_NODE_LINK_IMAGE_TILED:
+    case GPU_NODE_LINK_COLORBAND:
+    case GPU_NODE_LINK_IMAGE_SKY:
+      if (link->texture != nullptr) {
+        link->texture->users--;
+      }
+      break;
+    case GPU_NODE_LINK_IMAGE_TILED_MAPPING:
+      /* Already handled by GPU_NODE_LINK_IMAGE_TILED. */
+      break;
     default:
       break;
   }
+  MEM_delete(link);
+}
 
-  BLI_assert_unreachable();
-  return {};
+static void gpu_node_links_free_unconsumed(const Span<GPUNodeLink *> links)
+{
+  for (GPUNodeLink *link : links) {
+    if (gpu_node_link_is_consumable(link)) {
+      gpu_node_link_free_unconsumed(link);
+    }
+  }
+}
+
+static void gpu_node_outputs_clear(const Span<GPUNodeLink **> outputs)
+{
+  for (GPUNodeLink **output : outputs) {
+    if (output != nullptr) {
+      *output = nullptr;
+    }
+  }
 }
 
 Span<float> gpu_constant_to_float_span(const GPUInputConstantData &data, const GPUType type)
@@ -267,11 +330,6 @@ static void gpu_node_input_link(GPUNode *node, GPUNodeLink *link, const GPUType 
       break;
     case GPU_NODE_LINK_UNIFORM:
       input->source = GPU_SOURCE_UNIFORM;
-      if (const auto *sun = std::get_if<const Object *>(&link->data)) {
-        BLI_assert(type == GPU_VEC3);
-        input->sun_object = *sun;
-        input->constant_data = float3(0.0f);
-      }
       break;
     case GPU_NODE_LINK_DIFFERENTIATE_FLOAT_FN:
       input->source = GPU_SOURCE_FUNCTION_CALL;
@@ -285,8 +343,9 @@ static void gpu_node_input_link(GPUNode *node, GPUNodeLink *link, const GPUType 
       break;
   }
 
-  if (ELEM(input->source, GPU_SOURCE_CONSTANT, GPU_SOURCE_UNIFORM) && !input->sun_object) {
-    input->constant_data = gpu_input_constant_data_from_link(link, type);
+  if (ELEM(input->source, GPU_SOURCE_CONSTANT, GPU_SOURCE_UNIFORM)) {
+    BLI_assert(type == GPU_CLOSURE || gpu_constant_data_matches_type(link->data, type));
+    input->constant_data = link->data;
   }
 
   if (link->link_type != GPU_NODE_LINK_OUTPUT) {
@@ -309,110 +368,52 @@ GPUNodeLink *GPU_kernel_globals()
   return link;
 }
 
-GPUNodeLink *GPU_constant(const float *num)
+static GPUNodeLink *gpu_node_link_create_value(const GPUNodeLinkType link_type,
+                                               GPUInputConstantData value)
 {
   GPUNodeLink *link = gpu_node_link_create();
-  link->link_type = GPU_NODE_LINK_CONSTANT;
-  link->data = num;
+  link->link_type = link_type;
+  link->data = std::move(value);
   return link;
 }
 
-GPUNodeLink *GPU_uniform(const float *num)
+static GPUNodeLink *gpu_node_link_from_stack(const GPUNodeLinkType link_type,
+                                             const GPUNodeStack &stack)
 {
-  GPUNodeLink *link = gpu_node_link_create();
-  link->link_type = GPU_NODE_LINK_UNIFORM;
-  link->data = num;
-  return link;
-}
-
-GPUNodeLink *GPU_uniform_sun_direction(const Object *object)
-{
-  if (!object) {
-    static const float zero[3] = {};
-    return GPU_constant(zero);
+  auto create_from_variant = [&](const auto &value) -> GPUNodeLink * {
+    using T = std::decay_t<decltype(value)>;
+    if constexpr (std::is_same_v<T, std::monostate>) {
+      /* Fallback for sockets with no constant representation (e.g., #GPU_CLOSURE). */
+      return gpu_node_link_create_value(link_type, float4(0.0f));
+    }
+    else {
+      return gpu_node_link_create_value(link_type, value);
+    }
+  };
+  if (std::holds_alternative<std::monostate>(stack.value)) {
+    return std::visit(create_from_variant, GPU_node_stack_default_value(stack.type));
   }
-  GPUNodeLink *link = gpu_node_link_create();
-  link->link_type = GPU_NODE_LINK_UNIFORM;
-  link->data = object;
-  return link;
+  return std::visit(create_from_variant, stack.value);
 }
 
-GPUNodeLink *GPU_constant(const int *num)
+GPUNodeLink *GPU_constant(const GPUInputConstantData &value)
 {
-  GPUNodeLink *link = gpu_node_link_create();
-  link->link_type = GPU_NODE_LINK_CONSTANT;
-  link->data = num;
-  return link;
+  return gpu_node_link_create_value(GPU_NODE_LINK_CONSTANT, value);
 }
 
-GPUNodeLink *GPU_uniform(const int *num)
+GPUNodeLink *GPU_uniform(const GPUInputConstantData &value)
 {
-  GPUNodeLink *link = gpu_node_link_create();
-  link->link_type = GPU_NODE_LINK_UNIFORM;
-  link->data = num;
-  return link;
-}
-
-GPUNodeLink *GPU_constant(const bool *num)
-{
-  GPUNodeLink *link = gpu_node_link_create();
-  link->link_type = GPU_NODE_LINK_CONSTANT;
-  link->data = num;
-  return link;
-}
-
-GPUNodeLink *GPU_uniform(const bool *num)
-{
-  GPUNodeLink *link = gpu_node_link_create();
-  link->link_type = GPU_NODE_LINK_UNIFORM;
-  link->data = num;
-  return link;
+  return gpu_node_link_create_value(GPU_NODE_LINK_UNIFORM, value);
 }
 
 GPUNodeLink *GPU_constant(const GPUNodeStack &stack)
 {
-  return std::visit(
-      [](const auto &value) -> GPUNodeLink * {
-        using T = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<T, std::monostate>) {
-          /* Use fallback for sockets with no constant representation. */
-          static const float4 dummy(0.0f);
-          return GPU_constant(dummy);
-        }
-        else if constexpr (std::is_arithmetic_v<T>) {
-          return GPU_constant(&value);
-        }
-        else if constexpr (is_same_any_v<T, float3x3, float4x4>) {
-          return GPU_constant(value.base_ptr());
-        }
-        else {
-          return GPU_constant(value);
-        }
-      },
-      stack.value);
+  return gpu_node_link_from_stack(GPU_NODE_LINK_CONSTANT, stack);
 }
 
 GPUNodeLink *GPU_uniform(const GPUNodeStack &stack)
 {
-  return std::visit(
-      [](const auto &value) -> GPUNodeLink * {
-        using T = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<T, std::monostate>) {
-          /* Use fallback for sockets with no constant representation. */
-          static const float4 dummy(0.0f);
-          return GPU_uniform(dummy);
-        }
-        else if constexpr (std::is_arithmetic_v<T>) {
-          return GPU_uniform(&value);
-        }
-        else if constexpr (is_same_any_v<T, float3x3, float4x4>) {
-          return GPU_uniform(value.base_ptr());
-        }
-        else {
-          return GPU_uniform(value);
-        }
-      },
-      stack.value);
+  return gpu_node_link_from_stack(GPU_NODE_LINK_UNIFORM, stack);
 }
 
 static const char *gpu_uniform_set_function_from_type(GPUType type)
@@ -442,7 +443,7 @@ static const char *gpu_uniform_set_function_from_type(GPUType type)
  * Link stack uniform buffer.
  * This is called for the input/output sockets that are not connected.
  */
-static GPUNodeLink *gpu_uniformbuffer_link(GPUMaterial *mat,
+static GPUNodeLink *gpu_uniformbuffer_link(GPUNodeGraph *graph,
                                            const bNode *node,
                                            GPUNodeStack *stack,
                                            const int index,
@@ -471,20 +472,25 @@ static GPUNodeLink *gpu_uniformbuffer_link(GPUMaterial *mat,
   GPUNodeLink *link = GPU_uniform(*stack);
 
   if (in_out == SOCK_IN) {
-    GPU_link(mat, gpu_uniform_set_function_from_type(stack->type), link, &stack->link);
+    if (!GPU_node_graph_link(
+            *graph, gpu_uniform_set_function_from_type(stack->type), {link}, {&stack->link}))
+    {
+      return nullptr;
+    }
+    return stack->link;
   }
 
   return link;
 }
 
 static void gpu_node_input_socket(
-    GPUMaterial *material, const bNode *bnode, GPUNode *node, GPUNodeStack *sock, const int index)
+    GPUNodeGraph *graph, const bNode *bnode, GPUNode *node, GPUNodeStack *sock, const int index)
 {
   if (sock->link) {
     gpu_node_input_link(node, sock->link, sock->type);
   }
-  else if ((material != nullptr) &&
-           (gpu_uniformbuffer_link(material, bnode, sock, index, SOCK_IN) != nullptr))
+  else if ((graph != nullptr) && (bnode != nullptr) &&
+           (gpu_uniformbuffer_link(graph, bnode, sock, index, SOCK_IN) != nullptr))
   {
     gpu_node_input_link(node, sock->link, sock->type);
   }
@@ -525,7 +531,7 @@ static int uniform_attr_sort_cmp(const void *a, const void *b)
     return cmps > 0 ? 1 : 0;
   }
 
-  return attr_a->hash_code > attr_b->hash_code;
+  return (attr_a->use_dupli && !attr_b->use_dupli);
 }
 
 static uint uniform_attr_list_hash(const void *key)
@@ -546,9 +552,7 @@ static bool uniform_attr_list_cmp(const void *a, const void *b)
   GPUUniformAttr *attr_a = set_a->list.first(), *attr_b = set_b->list.first();
 
   for (; attr_a && attr_b; attr_a = attr_a->next, attr_b = attr_b->next) {
-    if (!STREQ(attr_a->name, attr_b->name) || attr_a->use_dupli != attr_b->use_dupli ||
-        attr_a->bone != attr_b->bone)
-    {
+    if (!STREQ(attr_a->name, attr_b->name) || attr_a->use_dupli != attr_b->use_dupli) {
       return true;
     }
   }
@@ -589,7 +593,7 @@ void gpu_node_graph_finalize_uniform_attrs(GPUNodeGraph *graph)
 
   for (GPUUniformAttr &attr : attrs->list) {
     attr.id = next_id++;
-    attrs->hash_code ^= BLI_ghashutil_uinthash(attr.hash_code + (1u << ((attr.id + 1) % 32)));
+    attrs->hash_code ^= BLI_ghashutil_uinthash(attr.hash_code + (1 << (attr.id + 1)));
   }
 }
 
@@ -679,30 +683,23 @@ static GPUMaterialAttribute *gpu_node_graph_add_attribute(GPUNodeGraph *graph,
 /** Add a new uniform attribute of given type and name. Returns nullptr if out of slots. */
 static GPUUniformAttr *gpu_node_graph_add_uniform_attribute(GPUNodeGraph *graph,
                                                             const char *name,
-                                                            bool use_dupli,
-                                                            GPUBoneAttribute bone)
+                                                            bool use_dupli)
 {
   /* Find existing attribute. */
   GPUUniformAttrList *attrs = &graph->uniform_attrs;
   GPUUniformAttr *attr = attrs->list.first();
 
   for (; attr; attr = attr->next) {
-    if (STREQ(attr->name, name) && attr->use_dupli == use_dupli && attr->bone == bone) {
+    if (STREQ(attr->name, name) && attr->use_dupli == use_dupli) {
       break;
     }
   }
 
   if (attr == nullptr) {
-    attr = MEM_new<GPUUniformAttr>(__func__);
+    attr = MEM_new_zeroed<GPUUniformAttr>(__func__);
     STRNCPY(attr->name, name);
     attr->use_dupli = use_dupli;
     attr->hash_code = BLI_ghashutil_strhash_p(attr->name) << 1 | (attr->use_dupli ? 0 : 1);
-    attr->bone = bone;
-    if (bone.output != GPUBoneOutput::None) {
-      attr->hash_code = BLI_hash_int_3d(BLI_ghashutil_strhash_p(attr->name),
-                                        bone.armature_uid,
-                                        (uint(bone.space) << 8) | uint(bone.output));
-    }
     attr->id = -1;
     BLI_addtail(&attrs->list, attr);
     attrs->count++;
@@ -743,68 +740,6 @@ static GPULayerAttr *gpu_node_graph_add_layer_attribute(GPUNodeGraph *graph, con
   return attr;
 }
 
-struct GPUMaterialImage3D {
-  std::string path;
-  int source, columns, rows, slices;
-  std::string grid_name;
-  gpu::Texture *texture = nullptr;
-
-  ~GPUMaterialImage3D()
-  {
-    if (texture) {
-      GPU_texture_free(texture);
-    }
-  }
-};
-
-static gpu::Texture *image_3d_load(GPUMaterialImage3D &image)
-{
-  int3 size;
-  Array<float> pixels;
-  std::string error;
-  if (bke::texture_3d_load(image.path.c_str(),
-                           image.source,
-                           image.columns,
-                           image.rows,
-                           image.slices,
-                           image.grid_name.c_str(),
-                           size,
-                           pixels,
-                           error))
-  {
-    const int limit = GPU_max_texture_3d_size();
-    if (size.x > limit || size.y > limit || size.z > limit) {
-      error = "Volume exceeds the maximum 3D texture size";
-    }
-    else {
-      gpu::Texture *texture = GPU_texture_create_3d("Image Texture 3D",
-                                                    UNPACK3(size),
-                                                    1,
-                                                    gpu::TextureFormat::SFLOAT_16_16_16_16,
-                                                    GPU_TEXTURE_USAGE_SHADER_READ,
-                                                    pixels.data());
-      if (texture) {
-        return texture;
-      }
-      error = "GPU allocation failed";
-    }
-  }
-  fprintf(stderr, "Image Texture 3D: %s: %s\n", image.path.c_str(), error.c_str());
-  return GPU_texture_create_error(3, false);
-}
-
-gpu::Texture *GPU_material_image_3d_ensure(GPUMaterialImage3D &image)
-{
-  if (!image.texture) {
-    image.texture = image_3d_load(image);
-  }
-  /* Manager::hold_texture consumes a reference in addition to the material owner. */
-  if (image.texture) {
-    GPU_texture_ref(image.texture);
-  }
-  return image.texture;
-}
-
 static bool gpu_image_user_match(const GPUMaterialTexture *tex, const ImageUser *iuser)
 {
   const bool iuser_available = iuser != nullptr;
@@ -821,26 +756,13 @@ static GPUMaterialTexture *gpu_node_graph_add_texture(GPUNodeGraph *graph,
                                                       gpu::Texture **colorband,
                                                       gpu::Texture **sky,
                                                       bool is_tiled,
-                                                      GPUSamplerState sampler_state,
-                                                      const GPUMaterialImage3D *image_3d = nullptr)
+                                                      GPUSamplerState sampler_state)
 {
   /* Find existing texture. */
   int num_textures = 0;
   GPUMaterialTexture *tex = graph->textures.first();
   for (; tex; tex = tex->next) {
-    /* Samplers populated by the renderer have no image identity to share. */
-    if (!ima && !colorband && !sky && !image_3d) {
-      num_textures++;
-      continue;
-    }
-    const GPUMaterialImage3D *other = tex->image_3d;
-    const bool same_volume = (!other && !image_3d) ||
-                             (other && image_3d && other->path == image_3d->path &&
-                              other->source == image_3d->source &&
-                              other->columns == image_3d->columns &&
-                              other->rows == image_3d->rows && other->slices == image_3d->slices &&
-                              other->grid_name == image_3d->grid_name);
-    if (same_volume && tex->ima == ima && tex->colorband == colorband && tex->sky == sky &&
+    if (tex->ima == ima && tex->colorband == colorband && tex->sky == sky &&
         tex->sampler_state == sampler_state && gpu_image_user_match(tex, iuser))
     {
       break;
@@ -858,9 +780,6 @@ static GPUMaterialTexture *gpu_node_graph_add_texture(GPUNodeGraph *graph,
     }
     tex->colorband = colorband;
     tex->sky = sky;
-    if (image_3d) {
-      tex->image_3d = MEM_new<GPUMaterialImage3D>(__func__, *image_3d);
-    }
     tex->sampler_state = sampler_state;
     SNPRINTF(tex->sampler_name, "samp%d", num_textures);
     if (is_tiled) {
@@ -876,21 +795,16 @@ static GPUMaterialTexture *gpu_node_graph_add_texture(GPUNodeGraph *graph,
 
 /* Creating Inputs */
 
-GPUNodeLink *GPU_attribute(GPUMaterial *mat, const eCustomDataType type, const char *name)
+GPUNodeLink *GPU_node_graph_attribute(GPUNodeGraph &graph,
+                                      const eCustomDataType type,
+                                      const char *name)
 {
-  GPUNodeGraph *graph = gpu_material_node_graph(mat);
   GPUMaterialAttribute *attr = gpu_node_graph_add_attribute(
-      graph, type, name, false, false, false);
-
-  if (type == CD_ORCO) {
-    /* OPTI: orco might be computed from local positions and needs object information. */
-    GPU_material_flag_set(mat, GPU_MATFLAG_OBJECT_INFO);
-  }
+      &graph, type, name, false, false, false);
 
   /* Dummy fallback if out of slots. */
   if (attr == nullptr) {
-    static const float zero_data[GPU_MAX_CONSTANT_DATA] = {0.0f};
-    return GPU_constant(zero_data);
+    return (type == CD_ORCO) ? GPU_constant(float3(0.0f)) : GPU_constant(float4(0.0f));
   }
 
   GPUNodeLink *link = gpu_node_link_create();
@@ -899,14 +813,30 @@ GPUNodeLink *GPU_attribute(GPUMaterial *mat, const eCustomDataType type, const c
   return link;
 }
 
+void GPU_node_graph_add_output_composite(GPUNodeGraph &graph, GPUNodeLink *link)
+{
+  GPUNodeGraphOutputLink *compositor_link = MEM_new_zeroed<GPUNodeGraphOutputLink>(__func__);
+  compositor_link->outlink = link;
+  BLI_addtail(&graph.outlink_compositor, compositor_link);
+}
+
+GPUNodeLink *GPU_attribute(GPUMaterial *mat, const eCustomDataType type, const char *name)
+{
+  if (type == CD_ORCO) {
+    /* OPTI: orco might be computed from local positions and needs object information. */
+    GPU_material_flag_set(mat, GPU_MATFLAG_OBJECT_INFO);
+  }
+
+  return GPU_node_graph_attribute(*gpu_material_node_graph(mat), type, name);
+}
+
 GPUNodeLink *GPU_attribute_default_color(GPUMaterial *mat)
 {
   GPUNodeGraph *graph = gpu_material_node_graph(mat);
   GPUMaterialAttribute *attr = gpu_node_graph_add_attribute(
       graph, CD_AUTO_FROM_NAME, "", true, false, false);
   if (attr == nullptr) {
-    static const float zero_data[GPU_MAX_CONSTANT_DATA] = {0.0f};
-    return GPU_constant(zero_data);
+    return GPU_constant(float4(0.0f));
   }
   attr->is_default_color = true;
   GPUNodeLink *link = gpu_node_link_create();
@@ -921,8 +851,7 @@ GPUNodeLink *GPU_attribute_hair_length(GPUMaterial *mat)
   GPUMaterialAttribute *attr = gpu_node_graph_add_attribute(
       graph, CD_AUTO_FROM_NAME, "", false, true, false);
   if (attr == nullptr) {
-    static const float zero_data[GPU_MAX_CONSTANT_DATA] = {0.0f};
-    return GPU_constant(zero_data);
+    return GPU_constant(0.0f);
   }
   GPUNodeLink *link = gpu_node_link_create();
   link->link_type = GPU_NODE_LINK_ATTR;
@@ -936,8 +865,7 @@ GPUNodeLink *GPU_attribute_hair_intercept(GPUMaterial *mat)
   GPUMaterialAttribute *attr = gpu_node_graph_add_attribute(
       graph, CD_AUTO_FROM_NAME, "", false, false, true);
   if (attr == nullptr) {
-    static const float zero_data[GPU_MAX_CONSTANT_DATA] = {0.0f};
-    return GPU_constant(zero_data);
+    return GPU_constant(0.0f);
   }
   GPUNodeLink *link = gpu_node_link_create();
   link->link_type = GPU_NODE_LINK_ATTR;
@@ -960,17 +888,15 @@ GPUNodeLink *GPU_attribute_with_default(GPUMaterial *mat,
 GPUNodeLink *GPU_uniform_attribute(GPUMaterial *mat,
                                    const char *name,
                                    bool use_dupli,
-                                   uint32_t *r_hash,
-                                   GPUBoneAttribute bone)
+                                   uint32_t *r_hash)
 {
   GPUNodeGraph *graph = gpu_material_node_graph(mat);
-  GPUUniformAttr *attr = gpu_node_graph_add_uniform_attribute(graph, name, use_dupli, bone);
+  GPUUniformAttr *attr = gpu_node_graph_add_uniform_attribute(graph, name, use_dupli);
 
   /* Dummy fallback if out of slots. */
   if (attr == nullptr) {
     *r_hash = 0;
-    static const float zero_data[GPU_MAX_CONSTANT_DATA] = {0.0f};
-    return GPU_constant(zero_data);
+    return GPU_constant(float4(0.0f));
   }
   *r_hash = attr->hash_code;
 
@@ -1011,86 +937,6 @@ GPUNodeLink *GPU_image(GPUMaterial *mat,
   link->texture = gpu_node_graph_add_texture(
       graph, ima, iuser, nullptr, nullptr, false, sampler_state);
   return link;
-}
-
-GPUNodeLink *GPU_image_3d(GPUMaterial *mat,
-                          const char *path,
-                          int source,
-                          int columns,
-                          int rows,
-                          int slices,
-                          const char *grid_name,
-                          GPUSamplerState sampler_state)
-{
-  GPUNodeGraph *graph = gpu_material_node_graph(mat);
-  GPUMaterialImage3D image{path, source, columns, rows, slices, grid_name};
-  GPUNodeLink *link = gpu_node_link_create();
-  link->link_type = GPU_NODE_LINK_IMAGE;
-  link->texture = gpu_node_graph_add_texture(
-      graph, nullptr, nullptr, nullptr, nullptr, false, sampler_state, &image);
-  return link;
-}
-
-bool GPU_realtime_sky_link(GPUMaterial *material,
-                           bNode *node,
-                           GPUNodeStack *in,
-                           GPUNodeStack *out,
-                           const NodeTexSky &sky,
-                           const float xyz_to_r[3],
-                           const float xyz_to_g[3],
-                           const float xyz_to_b[3])
-{
-  GPUNodeGraph *graph = gpu_material_node_graph(material);
-  /* Inspect the actual link after group expansion. A vector expression can vary per ray,
-   * so only a direct Sun or the manual controls can use a single shared sky view. */
-  const GPUNodeLink *direction = in[1].link;
-  const GPUNode *source = direction && direction->link_type == GPU_NODE_LINK_OUTPUT ?
-                              direction->output->node :
-                              nullptr;
-  const bool direct_sun = source && STREQ(source->name, "node_world_sun_direction");
-  if (!direction) {
-    in[1].value = float3(0.0f);
-  }
-
-  /* The view supplies these samplers at draw time. They must not be folded into an image
-   * texture or into another instance of the same node group. */
-  auto lookup = [&]() {
-    GPUNodeLink *link = gpu_node_link_create();
-    link->link_type = GPU_NODE_LINK_IMAGE;
-    link->texture = gpu_node_graph_add_texture(
-        graph, nullptr, nullptr, nullptr, nullptr, false, GPUSamplerState::default_sampler());
-    return link;
-  };
-  GPUNodeLink *transmittance = lookup();
-  GPUNodeLink *scattering = lookup();
-  GPUNodeLink *view = lookup();
-  GPURealtimeSky &params = *MEM_new<GPURealtimeSky>(__func__);
-  transmittance->texture->realtime_sky = &params;
-  params.transmittance = transmittance->texture;
-  params.scattering = scattering->texture;
-  params.view = view->texture;
-  params.sun = direct_sun ? source->inputs.first()->sun_object : nullptr;
-  params.use_view = !direction || direct_sun;
-  params.weather = float4(
-      sky.air_density, sky.aerosol_density, sky.ozone_density, sky.ground_albedo);
-  params.observer = float4(sky.altitude, sky.sun_elevation, sky.sun_rotation, float(sky.sky_model));
-  params.disc = float2(sky.sun_disc ? sky.sun_size : -1.0f, sky.sun_intensity);
-  const float use_view = params.use_view ? 1.0f : 0.0f;
-  return GPU_stack_link(material,
-                        node,
-                        "node_tex_realtime_sky",
-                        in,
-                        out,
-                        GPU_uniform(&params.weather.x),
-                        GPU_uniform(&params.observer.x),
-                        GPU_uniform(&params.disc.x),
-                        GPU_constant(&use_view),
-                        GPU_uniform(xyz_to_r),
-                        GPU_uniform(xyz_to_g),
-                        GPU_uniform(xyz_to_b),
-                        transmittance,
-                        scattering,
-                        view);
 }
 
 GPUNodeLink *GPU_image_sky(GPUMaterial *mat,
@@ -1145,76 +991,235 @@ GPUNodeLink *GPU_color_band(GPUMaterial *mat, int size, float *pixels, float *r_
 
 /* Creating Nodes */
 
-bool GPU_link(GPUMaterial *mat, const char *name, ...)
+#ifndef NDEBUG
+static void gpu_function_count_params(const GPUFunction &function,
+                                      int &r_input_count,
+                                      int &r_output_count)
 {
-  GPUNodeGraph *graph = gpu_material_node_graph(mat);
-  GPUNode *node;
-  GPUFunction *function;
-  GPUNodeLink *link, **linkptr;
-  va_list params;
-  int i;
+  r_input_count = 0;
+  r_output_count = 0;
+  for (int i = 0; i < function.totparam; i++) {
+    if (function.paramqual[i] == FUNCTION_QUAL_OUT) {
+      r_output_count++;
+    }
+    else {
+      r_input_count++;
+    }
+  }
+}
 
-  function = gpu_material_library_get_function(name);
-  if (!function) {
-    fprintf(stderr, "GPU failed to find function %s\n", name);
+static bool gpu_node_graph_link_validate(const GPUFunction &function,
+                                         const Span<GPUNodeLink *> inputs,
+                                         const Span<GPUNodeLink **> outputs)
+{
+  int expected_inputs = 0;
+  int expected_outputs = 0;
+  gpu_function_count_params(function, expected_inputs, expected_outputs);
+  if (inputs.size() != expected_inputs || outputs.size() != expected_outputs) {
+    BLI_assert_msg(false, "GPU_node_graph_link: parameter count mismatch");
     return false;
   }
 
-  node = gpu_node_create(name);
-
-  va_start(params, name);
-  for (i = 0; i < function->totparam; i++) {
-    if (function->paramqual[i] == FUNCTION_QUAL_OUT) {
-      linkptr = va_arg(params, GPUNodeLink **);
-      gpu_node_output(node, function->paramtype[i], linkptr);
-    }
-    else {
-      link = va_arg(params, GPUNodeLink *);
-      gpu_node_input_link(node, link, function->paramtype[i]);
+  Set<const GPUNodeLink *> seen_consumable_links;
+  seen_consumable_links.reserve(inputs.size());
+  for (const GPUNodeLink *link : inputs) {
+    if (gpu_node_link_is_consumable(link) && !seen_consumable_links.add(link)) {
+      BLI_assert_msg(false, "GPU_node_graph_link: duplicate consumable input link");
+      return false;
     }
   }
-  va_end(params);
 
-  BLI_addtail(&graph->nodes, node);
+  int64_t input_index = 0;
+  for (int i = 0; i < function.totparam; i++) {
+    if (function.paramqual[i] == FUNCTION_QUAL_OUT) {
+      continue;
+    }
+    const GPUNodeLink *link = inputs[input_index++];
+    if (link == nullptr) {
+      BLI_assert_msg(false, "GPU_node_graph_link: null input link");
+      return false;
+    }
+    if (!gpu_node_link_matches_param_type(*link, function.paramtype[i])) {
+      BLI_assert_msg(false, "GPU_node_graph_link: input constant/uniform type mismatch");
+      return false;
+    }
+  }
 
   return true;
 }
 
-static bool gpu_stack_link_v(GPUMaterial *material,
-                             const bNode *bnode,
-                             const char *name,
-                             GPUNodeStack *in,
-                             GPUNodeStack *out,
-                             va_list params  // NOLINT
-)
+static bool gpu_node_graph_stack_link_validate(const GPUFunction &function,
+                                               const GPUNodeStack *in,
+                                               const GPUNodeStack *out,
+                                               const Span<GPUNodeLink *> extra_inputs,
+                                               const Span<GPUNodeLink **> extra_outputs)
 {
-  GPUNodeGraph *graph = gpu_material_node_graph(material);
-  GPUNode *node;
-  GPUFunction *function;
-  GPUNodeLink *link, **linkptr;
-  int i, totin, totout;
+  Set<const GPUNodeLink *> seen_consumable_links;
+  int stack_in_count = 0;
+  if (in) {
+    for (int i = 0; !in[i].end; i++) {
+      if (in[i].type == GPU_NONE) {
+        continue;
+      }
+      stack_in_count++;
+      const GPUNodeLink *link = in[i].link;
+      if (link == nullptr) {
+        continue;
+      }
+      if (gpu_node_link_is_consumable(link) && !seen_consumable_links.add(link)) {
+        BLI_assert_msg(false, "GPU_node_graph_stack_link: duplicate consumable input link");
+        return false;
+      }
+      if (link->socket == nullptr && !gpu_node_link_matches_param_type(*link, in[i].type)) {
+        BLI_assert_msg(false,
+                       "GPU_node_graph_stack_link: stack input constant/uniform type mismatch");
+        return false;
+      }
+    }
+  }
 
-  function = gpu_material_library_get_function(name);
-  if (!function) {
-    fprintf(stderr, "GPU failed to find function %s\n", name);
+  for (const GPUNodeLink *link : extra_inputs) {
+    if (gpu_node_link_is_consumable(link) && !seen_consumable_links.add(link)) {
+      BLI_assert_msg(false, "GPU_node_graph_stack_link: duplicate consumable input link");
+      return false;
+    }
+  }
+
+  int stack_out_count = 0;
+  if (out) {
+    for (int i = 0; !out[i].end; i++) {
+      if (out[i].type != GPU_NONE) {
+        stack_out_count++;
+      }
+    }
+  }
+
+  int expected_inputs = 0;
+  int expected_outputs = 0;
+  gpu_function_count_params(function, expected_inputs, expected_outputs);
+  const int64_t needed_extra_inputs = std::max(0, expected_inputs - stack_in_count);
+  const int64_t needed_extra_outputs = std::max(0, expected_outputs - stack_out_count);
+  if (extra_inputs.size() != needed_extra_inputs || extra_outputs.size() != needed_extra_outputs) {
+    BLI_assert_msg(false, "GPU_node_graph_stack_link: extra parameter count mismatch");
     return false;
   }
 
-  node = gpu_node_create(name);
-  totin = 0;
-  totout = 0;
+  int remaining_stack_inputs = stack_in_count;
+  int64_t extra_in_index = 0;
+  for (int i = 0; i < function.totparam; i++) {
+    if (function.paramqual[i] == FUNCTION_QUAL_OUT) {
+      continue;
+    }
+    if (remaining_stack_inputs > 0) {
+      remaining_stack_inputs--;
+      continue;
+    }
+    const GPUNodeLink *link = extra_inputs[extra_in_index++];
+    if (link == nullptr) {
+      BLI_assert_msg(false, "GPU_node_graph_stack_link: null extra input link");
+      return false;
+    }
+    if (link->socket == nullptr && !gpu_node_link_matches_param_type(*link, function.paramtype[i]))
+    {
+      BLI_assert_msg(false,
+                     "GPU_node_graph_stack_link: extra input constant/uniform type mismatch");
+      return false;
+    }
+  }
+
+  return true;
+}
+#endif
+
+static void gpu_node_stack_cleanup_on_failure(GPUNodeStack *in,
+                                              GPUNodeStack *out,
+                                              const Span<GPUNodeLink *> extra_inputs,
+                                              const Span<GPUNodeLink **> extra_outputs)
+{
+  if (in) {
+    for (int i = 0; !in[i].end; i++) {
+      if (in[i].type != GPU_NONE && gpu_node_link_is_consumable(in[i].link)) {
+        gpu_node_link_free_unconsumed(in[i].link);
+        in[i].link = nullptr;
+      }
+    }
+  }
+  gpu_node_links_free_unconsumed(extra_inputs);
+
+  if (out) {
+    for (int i = 0; !out[i].end; i++) {
+      if (out[i].type != GPU_NONE) {
+        out[i].link = nullptr;
+      }
+    }
+  }
+  gpu_node_outputs_clear(extra_outputs);
+}
+
+bool GPU_node_graph_link(GPUNodeGraph &graph,
+                         const char *name,
+                         const Span<GPUNodeLink *> inputs,
+                         const Span<GPUNodeLink **> outputs)
+{
+  GPUFunction *function = gpu_material_library_get_function(name);
+  if (!function) {
+    fprintf(stderr, "GPU failed to find function %s\n", name);
+    gpu_node_links_free_unconsumed(inputs);
+    gpu_node_outputs_clear(outputs);
+    return false;
+  }
+
+  BLI_assert(gpu_node_graph_link_validate(*function, inputs, outputs));
+
+  GPUNode *node = gpu_node_create(name);
+  int64_t input_index = 0;
+  int64_t output_index = 0;
+
+  for (int i = 0; i < function->totparam; i++) {
+    if (function->paramqual[i] == FUNCTION_QUAL_OUT) {
+      gpu_node_output(node, function->paramtype[i], outputs[output_index++]);
+    }
+    else {
+      gpu_node_input_link(node, inputs[input_index++], function->paramtype[i]);
+    }
+  }
+
+  BLI_addtail(&graph.nodes, node);
+  return true;
+}
+
+bool GPU_node_graph_stack_link(GPUNodeGraph &graph,
+                               const bNode *bnode,
+                               const char *name,
+                               GPUNodeStack *in,
+                               GPUNodeStack *out,
+                               const Span<GPUNodeLink *> extra_inputs,
+                               const Span<GPUNodeLink **> extra_outputs)
+{
+  GPUFunction *function = gpu_material_library_get_function(name);
+  if (!function) {
+    fprintf(stderr, "GPU failed to find function %s\n", name);
+    gpu_node_stack_cleanup_on_failure(in, out, extra_inputs, extra_outputs);
+    return false;
+  }
+
+  BLI_assert(gpu_node_graph_stack_link_validate(*function, in, out, extra_inputs, extra_outputs));
+
+  GPUNode *node = gpu_node_create(name);
+  int totin = 0;
+  int totout = 0;
 
   if (in) {
-    for (i = 0; !in[i].end; i++) {
+    for (int i = 0; !in[i].end; i++) {
       if (in[i].type != GPU_NONE) {
-        gpu_node_input_socket(material, bnode, node, &in[i], i);
+        gpu_node_input_socket(&graph, bnode, node, &in[i], i);
         totin++;
       }
     }
   }
 
   if (out) {
-    for (i = 0; !out[i].end; i++) {
+    for (int i = 0; !out[i].end; i++) {
       if (out[i].type != GPU_NONE) {
         gpu_node_output(node, out[i].type, &out[i].link);
         totout++;
@@ -1222,11 +1227,13 @@ static bool gpu_stack_link_v(GPUMaterial *material,
     }
   }
 
-  for (i = 0; i < function->totparam; i++) {
+  int64_t extra_in_index = 0;
+  int64_t extra_out_index = 0;
+
+  for (int i = 0; i < function->totparam; i++) {
     if (function->paramqual[i] == FUNCTION_QUAL_OUT) {
       if (totout == 0) {
-        linkptr = va_arg(params, GPUNodeLink **);
-        gpu_node_output(node, function->paramtype[i], linkptr);
+        gpu_node_output(node, function->paramtype[i], extra_outputs[extra_out_index++]);
       }
       else {
         totout--;
@@ -1234,7 +1241,7 @@ static bool gpu_stack_link_v(GPUMaterial *material,
     }
     else {
       if (totin == 0) {
-        link = va_arg(params, GPUNodeLink *);
+        GPUNodeLink *link = extra_inputs[extra_in_index++];
         if (link->socket) {
           gpu_node_input_socket(nullptr, nullptr, node, link->socket, -1);
         }
@@ -1248,24 +1255,8 @@ static bool gpu_stack_link_v(GPUMaterial *material,
     }
   }
 
-  BLI_addtail(&graph->nodes, node);
-
+  BLI_addtail(&graph.nodes, node);
   return true;
-}
-
-bool GPU_stack_link(GPUMaterial *material,
-                    const bNode *bnode,
-                    const char *name,
-                    GPUNodeStack *in,
-                    GPUNodeStack *out,
-                    ...)
-{
-  va_list params;
-  va_start(params, out);
-  bool valid = gpu_stack_link_v(material, bnode, name, in, out, params);
-  va_end(params);
-
-  return valid;
 }
 
 bool GPU_stack_link_zone(GPUMaterial *material,
@@ -1288,7 +1279,7 @@ bool GPU_stack_link_zone(GPUMaterial *material,
   if (in) {
     for (int i = 0; !in[i].end; i++) {
       if (in[i].type != GPU_NONE) {
-        gpu_node_input_socket(material, bnode, node, &in[i], i);
+        gpu_node_input_socket(graph, bnode, node, &in[i], i);
       }
     }
   }
@@ -1377,17 +1368,10 @@ void gpu_node_graph_free_nodes(GPUNodeGraph *graph)
 void gpu_node_graph_free(GPUNodeGraph *graph)
 {
   graph->outlink_aovs.free_no_destruct();
-  graph->outlink_frame_buffers.free_no_destruct();
   graph->material_functions.free_no_destruct();
   graph->outlink_compositor.free_no_destruct();
   gpu_node_graph_free_nodes(graph);
 
-  for (GPUMaterialTexture &tex : graph->textures) {
-    MEM_SAFE_DELETE(tex.realtime_sky);
-    if (tex.image_3d) {
-      MEM_delete(tex.image_3d);
-    }
-  }
   graph->textures.free_no_destruct();
   graph->attributes.free_no_destruct();
   GPU_uniform_attr_list_free(&graph->uniform_attrs);
@@ -1451,29 +1435,11 @@ void gpu_node_graph_prune_unused(GPUNodeGraph *graph)
   for (GPUNodeGraphOutputLink &aovlink : graph->outlink_aovs) {
     gpu_nodes_tag(graph, aovlink.outlink, GPU_NODE_TAG_AOV);
   }
-  for (GPUNodeGraphOutputLink &output : graph->outlink_frame_buffers) {
-    gpu_nodes_tag(graph, output.outlink, GPU_NODE_TAG_FRAME_BUFFER);
-  }
   for (GPUNodeGraphFunctionLink &funclink : graph->material_functions) {
     gpu_nodes_tag(graph, funclink.outlink, GPU_NODE_TAG_FUNCTION);
   }
   for (GPUNodeGraphOutputLink &compositor_link : graph->outlink_compositor) {
     gpu_nodes_tag(graph, compositor_link.outlink, GPU_NODE_TAG_COMPOSITOR);
-  }
-
-  int read_id = 0;
-  for (GPUNode &node : graph->nodes) {
-    const int count = vertex_field::varying_count(node);
-    if (node.tag != GPU_NODE_TAG_NONE && count > 0) {
-      GPUInput *input = node.inputs.first();
-      const int id_offset = vertex_field::is_read(node) ? 4 : 1;
-      for (int i = 0; i < id_offset; i++) {
-        input = input->next;
-      }
-      input->constant_data = read_id;
-      read_id += count;
-      gpu_nodes_tag(graph, node.outputs.first()->link, GPU_NODE_TAG_FRAME_BUFFER_READ);
-    }
   }
 
   for (GPUNode *node = graph->nodes.first(), *next = nullptr; node; node = next) {
@@ -1496,10 +1462,6 @@ void gpu_node_graph_prune_unused(GPUNodeGraph *graph)
   for (GPUMaterialTexture *tex = graph->textures.first(), *next = nullptr; tex; tex = next) {
     next = tex->next;
     if (tex->users == 0) {
-      MEM_SAFE_DELETE(tex->realtime_sky);
-      if (tex->image_3d) {
-        MEM_delete(tex->image_3d);
-      }
       BLI_freelinkN(&graph->textures, tex);
     }
   }
@@ -1530,7 +1492,7 @@ void gpu_node_graph_optimize(GPUNodeGraph *graph)
           input.link->link_type = GPU_NODE_LINK_CONSTANT;
         }
       }
-      if (input.source == GPU_SOURCE_UNIFORM && !input.sun_object) {
+      if (input.source == GPU_SOURCE_UNIFORM) {
         input.source = (input.type == GPU_CLOSURE) ? GPU_SOURCE_STRUCT : GPU_SOURCE_CONSTANT;
       }
     }

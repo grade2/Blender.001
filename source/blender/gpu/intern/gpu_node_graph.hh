@@ -71,8 +71,6 @@ enum GPUNodeTag {
   GPU_NODE_TAG_AOV = (1 << 4),
   GPU_NODE_TAG_FUNCTION = (1 << 5),
   GPU_NODE_TAG_COMPOSITOR = (1 << 6),
-  GPU_NODE_TAG_FRAME_BUFFER = (1 << 7),
-  GPU_NODE_TAG_FRAME_BUFFER_READ = (1 << 8),
 };
 
 ENUM_OPERATORS(GPUNodeTag)
@@ -93,8 +91,6 @@ struct GPUNode {
   bool is_zone_end;
 };
 
-using GPUNodeLinkData = std::variant<const float *, const int *, const bool *, const Object *>;
-
 struct GPUNodeLink {
   GPUNodeStack *socket = nullptr;
 
@@ -103,7 +99,7 @@ struct GPUNodeLink {
 
   union {
     /* GPU_NODE_LINK_CONSTANT | GPU_NODE_LINK_UNIFORM */
-    GPUNodeLinkData data = static_cast<const float *>(nullptr);
+    GPUInputConstantData data{};
     /* GPU_NODE_LINK_COLORBAND */
     gpu::Texture **colorband;
     /* GPU_NODE_LINK_OUTPUT */
@@ -138,9 +134,6 @@ struct GPUOutput {
   bool is_duplicate;
 };
 
-using GPUInputConstantData =
-    std::variant<float, float2, float3, float4, float3x3, float4x4, int, int2, int3, int4, bool>;
-
 Span<float> gpu_constant_to_float_span(const GPUInputConstantData &data, const GPUType type);
 Span<int> gpu_constant_to_int_span(const GPUInputConstantData &data, const GPUType type);
 bool gpu_constant_to_bool(const GPUInputConstantData &data);
@@ -155,9 +148,6 @@ struct GPUInput {
   int id = 0; /* unique id as created by code generator */
 
   GPUDataSource source = GPU_SOURCE_OUTPUT; /* data source */
-  /* Non-null only for a Sun direction. Its value stays dynamic in optimized passes. */
-  const Object *sun_object = nullptr;
-  int uniform_offset = 0;
 
   /* Content based on GPUDataSource */
   union {
@@ -204,7 +194,6 @@ struct GPUNodeGraph {
   GPUNodeLink *outlink_thickness;
   /* List of GPUNodeGraphOutputLink */
   ListBaseT<GPUNodeGraphOutputLink> outlink_aovs;
-  ListBaseT<GPUNodeGraphOutputLink> outlink_frame_buffers;
   /* List of GPUNodeGraphFunctionLink */
   ListBaseT<GPUNodeGraphFunctionLink> material_functions;
   /* List of GPUNodeGraphOutputLink */

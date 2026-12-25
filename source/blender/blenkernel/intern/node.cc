@@ -1629,17 +1629,20 @@ struct bNodeSocketValueMenu_404 {
  * data. Currently used for `bNodeSocket.default_value`. */
 template<typename T, typename T_404>
 static void direct_link_node_socket_legacy_data_version_do(
-    void **dest_data, void **raw_data, FunctionRef<void(T &dest, T_404 &source)> copy_fn)
+    BlendDataReader *reader, void **data, FunctionRef<void(T &dest, T_404 &source)> copy_fn)
 {
-  /* Cannot check for equality because of potential alignment offset. */
-  BLI_assert(MEM_allocN_len(*raw_data) >= sizeof(T_404));
-  T_404 *orig_data = static_cast<T_404 *>(*raw_data);
-  *raw_data = nullptr;
+  T_404 *orig_data = static_cast<T_404 *>(*data);
+  /* Checks that the block is at least as large as the legacy struct. */
+  BLO_read_struct(reader, T_404, &orig_data);
+  if (!orig_data) {
+    *data = nullptr;
+    return;
+  }
   T *final_data = MEM_new<T>(__func__);
   /* Could use `memcpy` here, since we also require historic members of these DNA structs to
    * never be moved or re-ordered. But better be verbose and explicit here. */
   copy_fn(*final_data, *orig_data);
-  *dest_data = final_data;
+  *data = final_data;
   MEM_delete(orig_data);
 }
 
@@ -1754,21 +1757,14 @@ static void direct_link_node_socket_default_value(BlendDataReader *reader, bNode
     }
   }
   else {
-    /* Legacy-compatible, raw-buffer-based reading of sockets default values. */
-    void *temp_data = sock->default_value;
-    BLO_read_raw_address(reader, &temp_data);
-    if (!temp_data) {
-      sock->default_value = nullptr;
-      return;
-    }
-
+    /* Legacy-compatible reading of sockets default values, without DNA type information. */
     switch (sock->type) {
       case SOCK_FLOAT:
         versioning_internal::direct_link_node_socket_legacy_data_version_do<
             bNodeSocketValueFloat,
             versioning_internal::bNodeSocketValueFloat_404>(
+            reader,
             &sock->default_value,
-            &temp_data,
             [](bNodeSocketValueFloat &dest, versioning_internal::bNodeSocketValueFloat_404 &src) {
               dest.subtype = src.subtype;
               dest.value = src.value;
@@ -1780,8 +1776,8 @@ static void direct_link_node_socket_default_value(BlendDataReader *reader, bNode
         versioning_internal::direct_link_node_socket_legacy_data_version_do<
             bNodeSocketValueVector,
             versioning_internal::bNodeSocketValueVector_404>(
+            reader,
             &sock->default_value,
-            &temp_data,
             [](bNodeSocketValueVector &dest,
                versioning_internal::bNodeSocketValueVector_404 &src) {
               dest.subtype = src.subtype;
@@ -1794,8 +1790,8 @@ static void direct_link_node_socket_default_value(BlendDataReader *reader, bNode
         versioning_internal::direct_link_node_socket_legacy_data_version_do<
             bNodeSocketValueRGBA,
             versioning_internal::bNodeSocketValueRGBA_404>(
+            reader,
             &sock->default_value,
-            &temp_data,
             [](bNodeSocketValueRGBA &dest, versioning_internal::bNodeSocketValueRGBA_404 &src) {
               copy_v4_v4(dest.value, src.value);
             });
@@ -1804,8 +1800,8 @@ static void direct_link_node_socket_default_value(BlendDataReader *reader, bNode
         versioning_internal::direct_link_node_socket_legacy_data_version_do<
             bNodeSocketValueBoolean,
             versioning_internal::bNodeSocketValueBoolean_404>(
+            reader,
             &sock->default_value,
-            &temp_data,
             [](bNodeSocketValueBoolean &dest,
                versioning_internal::bNodeSocketValueBoolean_404 &src) { dest.value = src.value; });
         break;
@@ -1813,8 +1809,8 @@ static void direct_link_node_socket_default_value(BlendDataReader *reader, bNode
         versioning_internal::direct_link_node_socket_legacy_data_version_do<
             bNodeSocketValueInt,
             versioning_internal::bNodeSocketValueInt_404>(
+            reader,
             &sock->default_value,
-            &temp_data,
             [](bNodeSocketValueInt &dest, versioning_internal::bNodeSocketValueInt_404 &src) {
               dest.subtype = src.subtype;
               dest.value = src.value;
@@ -1826,8 +1822,8 @@ static void direct_link_node_socket_default_value(BlendDataReader *reader, bNode
         versioning_internal::direct_link_node_socket_legacy_data_version_do<
             bNodeSocketValueString,
             versioning_internal::bNodeSocketValueString_404>(
+            reader,
             &sock->default_value,
-            &temp_data,
             [](bNodeSocketValueString &dest,
                versioning_internal::bNodeSocketValueString_404 &src) {
               dest.subtype = src.subtype;
@@ -1838,8 +1834,8 @@ static void direct_link_node_socket_default_value(BlendDataReader *reader, bNode
         versioning_internal::direct_link_node_socket_legacy_data_version_do<
             bNodeSocketValueObject,
             versioning_internal::bNodeSocketValueObject_404>(
+            reader,
             &sock->default_value,
-            &temp_data,
             [](bNodeSocketValueObject &dest,
                versioning_internal::bNodeSocketValueObject_404 &src) { dest.value = src.value; });
         break;
@@ -1847,8 +1843,8 @@ static void direct_link_node_socket_default_value(BlendDataReader *reader, bNode
         versioning_internal::direct_link_node_socket_legacy_data_version_do<
             bNodeSocketValueImage,
             versioning_internal::bNodeSocketValueImage_404>(
+            reader,
             &sock->default_value,
-            &temp_data,
             [](bNodeSocketValueImage &dest, versioning_internal::bNodeSocketValueImage_404 &src) {
               dest.value = src.value;
             });
@@ -1857,8 +1853,8 @@ static void direct_link_node_socket_default_value(BlendDataReader *reader, bNode
         versioning_internal::direct_link_node_socket_legacy_data_version_do<
             bNodeSocketValueCollection,
             versioning_internal::bNodeSocketValueCollection_404>(
+            reader,
             &sock->default_value,
-            &temp_data,
             [](bNodeSocketValueCollection &dest,
                versioning_internal::bNodeSocketValueCollection_404 &src) {
               dest.value = src.value;
@@ -1868,8 +1864,8 @@ static void direct_link_node_socket_default_value(BlendDataReader *reader, bNode
         versioning_internal::direct_link_node_socket_legacy_data_version_do<
             bNodeSocketValueTexture,
             versioning_internal::bNodeSocketValueTexture_404>(
+            reader,
             &sock->default_value,
-            &temp_data,
             [](bNodeSocketValueTexture &dest,
                versioning_internal::bNodeSocketValueTexture_404 &src) { dest.value = src.value; });
         break;
@@ -1877,8 +1873,8 @@ static void direct_link_node_socket_default_value(BlendDataReader *reader, bNode
         versioning_internal::direct_link_node_socket_legacy_data_version_do<
             bNodeSocketValueMaterial,
             versioning_internal::bNodeSocketValueMaterial_404>(
+            reader,
             &sock->default_value,
-            &temp_data,
             [](bNodeSocketValueMaterial &dest,
                versioning_internal::bNodeSocketValueMaterial_404 &src) {
               dest.value = src.value;
@@ -1888,8 +1884,8 @@ static void direct_link_node_socket_default_value(BlendDataReader *reader, bNode
         versioning_internal::direct_link_node_socket_legacy_data_version_do<
             bNodeSocketValueRotation,
             versioning_internal::bNodeSocketValueRotation_404>(
+            reader,
             &sock->default_value,
-            &temp_data,
             [](bNodeSocketValueRotation &dest,
                versioning_internal::bNodeSocketValueRotation_404 &src) {
               copy_v3_v3(dest.value_euler, src.value_euler);
@@ -1899,8 +1895,8 @@ static void direct_link_node_socket_default_value(BlendDataReader *reader, bNode
         versioning_internal::direct_link_node_socket_legacy_data_version_do<
             bNodeSocketValueMenu,
             versioning_internal::bNodeSocketValueMenu_404>(
+            reader,
             &sock->default_value,
-            &temp_data,
             [](bNodeSocketValueMenu &dest, versioning_internal::bNodeSocketValueMenu_404 &src) {
               dest.value = src.value;
               /* Other members are runtime-only. */

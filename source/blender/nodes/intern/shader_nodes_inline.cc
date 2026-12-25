@@ -15,7 +15,6 @@
 #include "BKE_compute_context_cache.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_node.hh"
-#include "BKE_node_legacy_types.hh"
 #include "BKE_node_tree_update.hh"
 #include "BKE_node_tree_zones.hh"
 #include "BKE_type_conversions.hh"
@@ -28,7 +27,6 @@
 #include "BLI_string_utf8.hh"
 
 #include "NOD_builtin_closure_trees.hh"
-#include "NOD_instance_stencil.hh"
 #include "NOD_menu_value.hh"
 #include "NOD_multi_function.hh"
 #include "NOD_node_declaration.hh"
@@ -388,9 +386,6 @@ class ShaderNodesInliner {
     }
 
     const Vector<SocketInContext> final_output_sockets = this->find_final_output_sockets();
-    if (params_.instance_output_node_id != 0 && final_output_sockets.is_empty()) {
-      return false;
-    }
 
     /* Evaluation starts at the final output sockets which will request the evaluation of whether
      * sockets are linked to them. */
@@ -398,12 +393,10 @@ class ShaderNodesInliner {
       this->schedule_socket(socket);
     }
 
-    if (params_.instance_output_node_id == 0) {
-      this->schedule_side_effect_nodes_in_context(src_tree_, nullptr, nullptr);
-      /* Final outputs may be in nested groups, so schedule side effect nodes for these too. */
-      for (const SocketInContext &socket : final_output_sockets) {
-        this->schedule_side_effect_nodes_in_context(socket->owner_tree(), nullptr, socket.context);
-      }
+    this->schedule_side_effect_nodes_in_context(src_tree_, nullptr, nullptr);
+    /* Final outputs may be in nested groups, so schedule side effect nodes for these too. */
+    for (const SocketInContext &socket : final_output_sockets) {
+      this->schedule_side_effect_nodes_in_context(socket->owner_tree(), nullptr, socket.context);
     }
 
     /* Evaluate until all scheduled sockets have a value. While evaluating a single socket, it may
@@ -429,13 +422,7 @@ class ShaderNodesInliner {
     Map<NodeInContext, bNode *> final_output_nodes;
     for (const SocketInContext &socket : final_output_sockets) {
       const NodeInContext src_node = socket.owner_node();
-      const bool is_instance_output = src_node->type_legacy == SH_NODE_INSTANCE_OUTPUT_OUTPUT;
       bNode *copied_node = final_output_nodes.lookup_or_add_cb(src_node, [&]() {
-        if (is_instance_output) {
-          bNode *material_output = this->add_node("ShaderNodeOutputMaterial"_ustr);
-          material_output->flag |= NODE_DO_OUTPUT;
-          return material_output;
-        }
         Map<const bNodeSocket *, bNodeSocket *> socket_map;
         bNode *copied_node = bke::node_copy_with_mapping(&dst_tree_,
                                                          *src_node.node,
@@ -444,21 +431,12 @@ class ShaderNodesInliner {
                                                          this->get_next_node_identifier(),
                                                          socket_map);
         copied_node->parent = nullptr;
-        /* Socket declarations are used to find default input types. */
-        bke::node_declaration_ensure(dst_tree_, *copied_node);
         return copied_node;
       });
-      bNodeSocket *copied_socket;
-      if (is_instance_output) {
-        const UString name = socket->index() == 0 ? "Surface"_ustr : "Displacement"_ustr;
-        copied_socket = bke::node_find_socket(*copied_node, SOCK_IN, name);
-      }
-      else {
-        copied_socket = static_cast<bNodeSocket *>(
-            BLI_findlink(&copied_node->inputs, socket.socket->index()));
-      }
+      bNodeSocket *copied_socket = static_cast<bNodeSocket *>(
+          BLI_findlink(&copied_node->inputs, socket.socket->index()));
       this->set_input_socket_value(
-          src_node, *copied_node, *copied_socket, value_by_socket_.lookup(socket));
+          src_node, *copied_node, *copied_socket, value_by_socket_.lookup(socket), socket.socket);
     }
 
     this->restore_zones_in_output_tree();
@@ -470,41 +448,6 @@ class ShaderNodesInliner {
 
   Vector<SocketInContext> find_final_output_sockets()
   {
-    if (params_.instance_output_node_id != 0) {
-      const bke::bNodeTreeZones *zones = src_tree_.zones();
-      if (!zones) {
-        return {};
-      }
-      const bke::bNodeTreeZone *zone = zones->get_zone_by_node(params_.instance_output_node_id);
-      const bNode *output = zone ? zone->output_node() : nullptr;
-      if (!output || output->identifier != params_.instance_output_node_id ||
-          output->type_legacy != SH_NODE_INSTANCE_OUTPUT_OUTPUT || zone->parent_zone ||
-          !zone->input_node())
-      {
-        return {};
-      }
-      Vector<SocketInContext> output_sockets = {{nullptr, &output->input_socket(0)}};
-      /* Mask passes need the exact mesh position. An unlinked absolute Position would
-       * otherwise move every vertex to the origin. Preserve regular instance defaults. */
-      if (instance_stencil::mode(output->custom1) == instance_stencil::None ||
-          output->input_socket(1).is_directly_linked())
-      {
-        output_sockets.append({nullptr, &output->input_socket(1)});
-      }
-      for (const bNode *node : src_tree_.nodes_by_type("ShaderNodeSetFrameBuffer"_ustr)) {
-        if (node->custom2 != 1 || zones->get_zone_by_node(node->identifier) != zone) {
-          continue;
-        }
-        /* The Zone link only establishes membership. Do not evaluate it as shader data. */
-        for (const bNodeSocket *socket : node->input_sockets()) {
-          if (!this->socket_is_ignored(*socket) && socket->identifier_ustr() != "Zone"_ustr) {
-            output_sockets.append({nullptr, socket});
-          }
-        }
-      }
-      return output_sockets;
-    }
-
     Vector<TreeInContext> trees;
     this->find_trees_potentially_containing_shader_outputs_recursive(nullptr, src_tree_, trees);
 
@@ -528,18 +471,6 @@ class ShaderNodesInliner {
             continue;
           }
           const bke::bNodeTreeZone *zone = zones.get_zone_by_node(node->identifier);
-          if (node->type_legacy == SH_NODE_SET_FRAME_BUFFER && node->custom2 == 1) {
-            /* Instance writes are compiled only with their own top-level Instance Output. */
-            if (tree.context || !zone || zone->parent_zone || !zone->input_node() ||
-                zone->output_node()->type_legacy != SH_NODE_INSTANCE_OUTPUT_OUTPUT)
-            {
-              this->report_error({tree.context, node},
-                                 TIP_("Instance write ignored: connect Index or Count from a "
-                                      "top-level Instance Output Input to Zone or the value chain"),
-                                 NodeWarningType::Warning);
-            }
-            continue;
-          }
           if (zone) {
             this->report_error({tree.context, node},
                                TIP_("Output node must not be in zone"),
@@ -547,9 +478,7 @@ class ShaderNodesInliner {
             continue;
           }
           for (const bNodeSocket *socket : node->input_sockets()) {
-            if (!this->socket_is_ignored(*socket)) {
-              output_sockets.append({tree.context, socket});
-            }
+            output_sockets.append({tree.context, socket});
           }
         }
       }
@@ -563,9 +492,6 @@ class ShaderNodesInliner {
         add_output_type("ShaderNodeOutputMaterial"_ustr);
         add_output_type("ShaderNodeOutputLight"_ustr);
         add_output_type("ShaderNodeOutputAOV"_ustr);
-        if (params_.target_engine_ == SHD_OUTPUT_EEVEE) {
-          add_output_type("ShaderNodeSetFrameBuffer"_ustr);
-        }
         break;
       case ID_WO:
         add_output_type("ShaderNodeOutputWorld"_ustr);
@@ -739,13 +665,8 @@ class ShaderNodesInliner {
     const bke::bNodeTreeZone *to_zone = zones->get_zone_by_socket(*to_socket);
     const bke::bNodeTreeZone *from_zone = zones->get_zone_by_socket(*link.fromsock);
     const ComputeContext *context = to_socket.context;
-    for (const bke::bNodeTreeZone *zone = to_zone; zone && zone != from_zone;
-         zone = zone->parent_zone)
-    {
-      /* These zones do not introduce a separate compute context. */
-      if (zone->output_node()->type_legacy != SH_NODE_INSTANCE_OUTPUT_OUTPUT) {
-        context = parent_zone_contexts_.lookup(context);
-      }
+    for (const bke::bNodeTreeZone *zone = to_zone; zone != from_zone; zone = zone->parent_zone) {
+      context = parent_zone_contexts_.lookup(context);
     }
     return context;
   }
@@ -770,10 +691,6 @@ class ShaderNodesInliner {
     }
     if (node->is_group_input()) {
       this->handle_output_socket__group_input(socket);
-      return;
-    }
-    if (node->type_legacy == SH_NODE_INSTANCE_OUTPUT_INPUT) {
-      this->handle_output_socket__instance_input(socket);
       return;
     }
     if (node->is_type("GeometryNodeRepeatOutput"_ustr)) {
@@ -851,30 +768,6 @@ class ShaderNodesInliner {
       return;
     }
     this->handle_output_socket__eval(socket);
-  }
-
-  void handle_output_socket__instance_input(const SocketInContext &socket)
-  {
-    const bNode &node = socket->owner_node();
-    if (params_.instance_output_node_id == 0 || &node.owner_tree() != &src_tree_) {
-      this->store_socket_value_fallback(socket);
-      return;
-    }
-    const bke::bNodeTreeZones *zones = src_tree_.zones();
-    const bke::bNodeTreeZone *zone = zones ? zones->get_zone_by_node(node.identifier) : nullptr;
-    if (!zone || zone->output_node()->identifier != params_.instance_output_node_id) {
-      this->store_socket_value_fallback(socket);
-      return;
-    }
-
-    if (socket->index() == 1) {
-      const auto &count = *node.input_socket(0).default_value_typed<bNodeSocketValueInt>();
-      this->store_socket_value_primitive(socket, float(std::max(count.value, 0)));
-      return;
-    }
-
-    bNode *index_node = this->add_node("ShaderNodeInstanceOutputInput"_ustr);
-    this->store_socket_value(socket, {LinkedSocketValue{index_node, index_node->outputs.first()}});
   }
 
   void handle_output_socket__reroute(const SocketInContext &socket)
@@ -2370,11 +2263,6 @@ class ShaderNodesInliner {
 
     /* Clear the parent frame pointer, because it does not exist in the destination tree. */
     copied_node.parent = nullptr;
-    /* Declaring a repeat input before its output ID is remapped would remove its dynamic
-     * sockets and invalidate socket_map. These inputs only use ordinary default values. */
-    if (!node.is_type("GeometryNodeRepeatInput"_ustr)) {
-      bke::node_declaration_ensure(dst_tree_, copied_node);
-    }
 
     /* Setup input sockets for the copied node. */
     for (const bNodeSocket *src_input_socket : node.input_sockets()) {
@@ -2384,7 +2272,8 @@ class ShaderNodesInliner {
       bNodeSocket &dst_input_socket = *socket_map.lookup(src_input_socket);
       const SocketInContext input_socket_ctx = {in_context, src_input_socket};
       const SocketValue &value = value_by_socket_.lookup(input_socket_ctx);
-      this->set_input_socket_value({in_context, &node}, copied_node, dst_input_socket, value);
+      this->set_input_socket_value(
+          {in_context, &node}, copied_node, dst_input_socket, value, src_input_socket);
     }
     for (const bNodeSocket *src_output_socket : node.output_sockets()) {
       if (this->socket_is_ignored(*src_output_socket)) {
@@ -2500,11 +2389,15 @@ class ShaderNodesInliner {
   void set_input_socket_value(const NodeInContext &original_node,
                               bNode &dst_node,
                               bNodeSocket &dst_socket,
-                              const SocketValue &value)
+                              const SocketValue &value,
+                              const bNodeSocket *original_socket = nullptr)
   {
     BLI_assert(dst_socket.is_input());
-    const NodeDefaultInputType dst_default_input = socket_default_input_type(NTREE_SHADER,
-                                                                             dst_socket);
+    /* Note we get the default input type from the original socket rather than
+     * rebuilding the declaration for the destination node, as that can remove
+     * sockets we still hold pointers to. */
+    const NodeDefaultInputType dst_default_input = socket_default_input_type(
+        NTREE_SHADER, original_socket ? *original_socket : dst_socket);
     const bool dst_is_auto = dst_default_input != NODE_DEFAULT_INPUT_VALUE;
     if (const auto *input_socket_value = std::get_if<InputSocketValue>(&value.value)) {
       const NodeDefaultInputType src_default_input = socket_default_input_type(
@@ -2518,7 +2411,8 @@ class ShaderNodesInliner {
       if (const std::optional<LinkedSocketValue> link = this->try_link_default_input(
               src_default_input))
       {
-        this->set_input_socket_value(original_node, dst_node, dst_socket, {*link});
+        this->set_input_socket_value(
+            original_node, dst_node, dst_socket, {*link}, original_socket);
         return;
       }
     }
@@ -2719,7 +2613,6 @@ class ShaderNodesInliner {
       }
       int &output_id = zone_type->get_corresponding_output_id(*copied_zone.input_node);
       output_id = copied_zone.output_node->identifier;
-      bke::node_declaration_ensure(dst_tree_, *copied_zone.input_node);
     }
   }
 

@@ -26,6 +26,7 @@
 #include "BLI_string.hh"
 #include "BLI_sys_types.hh"
 #include "BLI_vector.hh"
+#include "BLT_translation.hh"
 
 #include "BKE_brush.hh"
 #include "BKE_idtype.hh"
@@ -171,7 +172,7 @@ void do_versions_after_linking_504(FileData * /*fd*/, Main *bmain)
     version_remove_viewer_images(*bmain);
   }
 
-  if (!MAIN_VERSION_FILE_ATLEAST(bmain, 504, 17)) {
+  if (!MAIN_VERSION_FILE_ATLEAST(bmain, 504, 18)) {
     version_wireframe_threshold_to_scene(*bmain);
   }
 
@@ -432,7 +433,21 @@ void blo_do_versions_504(FileData * /*fd*/, Library * /*lib*/, Main *bmain)
     /* The brush tip angle is now stored on the brush instead of the texture slots. */
     for (Brush &brush : bmain->brushes) {
       brush.tip_settings.flags |= BRUSH_TIP_RAKE;
-      brush.tip_settings.random_angle = 2.0f * float(M_PI);
+      if ((brush.mtex.brush_angle_mode_legacy & MTEX_ANGLE_RANDOM) ||
+          (brush.mask_mtex.brush_angle_mode_legacy & MTEX_ANGLE_RANDOM))
+      {
+        brush.tip_settings.flags |= BRUSH_TIP_RANDOM_ANGLE;
+      }
+
+      if (brush.mtex.brush_angle_mode_legacy & MTEX_ANGLE_RANDOM) {
+        brush.tip_settings.random_angle = brush.mtex.random_angle_legacy;
+      }
+      else if (brush.mask_mtex.brush_angle_mode_legacy & MTEX_ANGLE_RANDOM) {
+        brush.tip_settings.random_angle = brush.mask_mtex.random_angle_legacy;
+      }
+      else {
+        brush.tip_settings.random_angle = 2.0f * float(M_PI);
+      }
 
       float tip_angle = 0.0f;
       if (brush.mtex.brush_map_mode != MTEX_MAP_MODE_STENCIL) {
@@ -476,6 +491,30 @@ void blo_do_versions_504(FileData * /*fd*/, Library * /*lib*/, Main *bmain)
 
   if (!MAIN_VERSION_FILE_ATLEAST(bmain, 504, 18)) {
     version_shader_group_hide_value_to_default_input(*bmain);
+  }
+
+  if (!MAIN_VERSION_FILE_ATLEAST(bmain, 504, 19)) {
+    for (Brush &brush : bmain->brushes) {
+      if (brush.ob_mode & OB_MODE_SCULPT && ELEM(brush.sculpt_brush_type,
+                                                 SCULPT_BRUSH_TYPE_SMEAR,
+                                                 SCULPT_BRUSH_TYPE_DISPLACEMENT_SMEAR))
+      {
+        if (ELEM(brush.stroke_method, BRUSH_STROKE_ANCHORED, BRUSH_STROKE_DRAG_DOT)) {
+          brush.stroke_method = BRUSH_STROKE_SPACE;
+        }
+      }
+    }
+  }
+
+  if (!MAIN_VERSION_FILE_ATLEAST(bmain, 504, 20)) {
+    /* Some Grease Pencil materials from older files can have use_nodes enabled but no node tree.
+     * The 5.0 versioning skipped these materials, so create the default shader setup here. */
+    for (Material &material : bmain->materials) {
+      if (material.gp_style != nullptr && material.nodetree == nullptr) {
+        version_material_add_default_shader_nodes(
+            *bmain, material, RPT_("Versioning: Missing Grease Pencil Material Node Tree"));
+      }
+    }
   }
 
   /**
