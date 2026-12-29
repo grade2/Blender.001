@@ -7,6 +7,8 @@ See 'release/text/readme.html' for the end user read-me.
 Blender
 =======
 
+**Blender.001** · [中文新增功能指南](FEATURES.md) · EEVEE 实例与顶点场、GPU 蒙皮、实时天空、DLSS、合成器和声音采样。
+
 Blender is the free and open source 3D creation suite.
 It supports the entirety of the 3D pipeline—modeling, rigging, animation, simulation, rendering, compositing,
 motion tracking and video editing.
