@@ -1,3 +1,29 @@
+Blender.001 license notice
+==========================
+
+Blender.001 is an unofficial modified version of Blender. Blender as a
+whole is licensed under the GNU General Public License, version 3 or
+any later version (GPL-3.0-or-later). Individual source files retain
+their respective license notices.
+
+For the full text of GPL version 3, see:
+  release/license/spdx/GPL-3.0-or-later.txt
+
+NVIDIA DLSS and NGX components included in some binary releases are
+proprietary to NVIDIA Corporation. They are not licensed under the GPL.
+The applicable NVIDIA license terms govern their use and distribution:
+  https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt
+
+Other third-party components retain their respective copyrights and
+licenses. See release/license/license.md and the notices included with
+the relevant components.
+
+This software is provided as is, without warranty, to the extent
+permitted by applicable law.
+
+Original Blender notice (2010, referring to GPL version 2)
+---------------------------------------------------------
+
 Blender uses the GNU General Public License, which describes the rights
 to distribute or change the code. 
 
