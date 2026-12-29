@@ -1,6 +1,6 @@
 # Blender.001 新增功能指南
 
-这份指南介绍 `main` 相对上游 Blender **5.4.0 Alpha**（`5087d6fa`）的改动。对应的[源码快照](https://github.com/grade2/Blender.001/tree/943bfb15f03aaf569b1a478b3a58134e003549b0)包含这些功能。请使用本分支构建的 Blender；单独导入节点组不会给官方版添加这些节点或渲染通道。
+这份指南介绍 `main` 相对上游 Blender **5.4.0 Alpha**（`5087d6fa`）的改动。对应的[源码快照](https://github.com/grade2/Blender.001/tree/943bfb15f03aaf569b1a478b3a58134e003549b0)包含这些功能。请使用本分支构建的 Blender。
 
 下文保留英文界面名，方便用 `Shift+A` 搜索。着色器部分先选 **EEVEE**，再在 Shader Editor 左上角切换 **Object**（物体材质）或 **World**（世界环境）。
 
@@ -14,7 +14,6 @@
 | [调整透明噪声、反射和 DLSS](#渲染与采样) | Render Properties → Sampling / Raytracing |
 | [在合成器中保存图像历史，跟随当前视口相机](#合成器与视口相机) | 场景合成效果中的 Input / Output 节点 |
 | [让声音波形驱动几何](#声音波形采样) | Geometry Nodes → Add → Utilities → Sound |
-| [导入角色边光、毛发、抗锯齿和曝光节点组](#随附节点组) | File → Append → 对应资源 → NodeTree |
 | [核对构建条件、回归测试与旧工程兼容性](#开发与验证) | 构建选项、脚本索引及已撤销实验 |
 
 ## 实例输出与遮罩
@@ -152,20 +151,6 @@
 
 例如，用 128 个点画一秒波形，设 `Count = 128`、`Window Duration = 1`，把 `Wave Height` 接到 `Combine XYZ` 的 Z，再接 `Set Position` 的 `Offset`。要让几何只跟随响度起伏，改用 `RMS`。
 
-## 随附节点组
-
-以下是[随源码提供的节点资源](assets/nodes)，不是新增的独立节点类型。通过 **File → Append → 对应 `.blend` → NodeTree** 追加主节点组，在匹配的材质或合成节点树中使用。不要把辅助组当作主入口。
-
-| 用途与资源 | 接线要点 |
-| --- | --- |
-| [角色边光](assets/nodes/shader_endfield_rim.blend) · `Endfield Character Rim Light` | 使用 EEVEE 场景灯。用 `Add Shader` 把 `Rim Shader` 加到原表面，按需调整 `Width`、`Strength` 和 `Tint`。 |
-| [毛发逐灯高光](assets/nodes/shader_deon_2024_trt.blend) · `d'EON(2024) 's TRT` | 输入世界空间法线和横向切线，逐灯计算 TRT 标量，再结合灯光颜色、发色和 Light Accumulation。 |
-| [毛发论文拟合](assets/nodes/shader_deon_trt_paper.blend) · `d'Eon 2024 TRT` | 给出同空间的发丝切线、向灯和向观察者的方向，以及粗糙度与偏移。输出 `TRT`、`Azimuthal`、`Longitudinal`，只表示透射、反射、再透射这一项，并非完整毛发 BSDF。 |
-| [时间抗锯齿](assets/nodes/compositing_taa.blend) · `Temporal Anti-Aliasing` | 放在合成链尾端，接线性图像、正深度、当前指向上一帧的像素位移（向右、向上为正，静止时显式接零）。抖动偏移为上一帧减当前帧。默认历史权重 0.9，结合深度阈值与局部颜色范围抑制拖影。缺运动或深度时使用当前图像，保留当前 Alpha。 |
-| [延迟自动曝光](assets/nodes/compositing_endfield_auto_exposure.blend) · `Endfield Delayed Auto Exposure` | 用线性 HDR 图像的 16 档直方图做百分位测光。`Delay Frames` 为 1–4 帧，默认 4；`Delta Time` 默认 1/24 秒，按有效帧率调整。可分别调整明暗适应速度、补偿、百分位与 EV 范围。历史不足或重置时倍率为 1。输出图像、实际倍率与目标倍率。 |
-
-后两个组依赖合成器历史。镜头切换或需要重新积累时使用 `Reset History`。
-
 ## 开发与验证
 
 ### 构建和兼容性
@@ -192,10 +177,10 @@ blender -b --factory-startup --python-exit-code 1 -P tests/python/geometry_nodes
 | 模板遮罩与遮挡 | [instance stencil](tests/python/eevee_instance_stencil.py) · [stencil depth](tests/python/eevee_stencil_depth.py) · [stencil groups](tests/python/eevee_stencil_groups.py) · [stencil nearest](tests/python/eevee_stencil_nearest.py) |
 | 材质历史与顶点场 | [material frame buffer](tests/python/eevee_material_frame_buffer.py) · [material frame buffer indexed](tests/python/eevee_material_frame_buffer_indexed.py) · [material frame buffer viewport](tests/python/eevee_material_frame_buffer_viewport.py) · [material vertex field current](tests/python/eevee_material_vertex_field_current.py) · [material vertex field viewport](tests/python/eevee_material_vertex_field_viewport.py) · [vertex field cache](tests/python/eevee_vertex_field_cache.py) · [vertex field benchmark](tests/python/eevee_vertex_field_benchmark.py) |
 | 骨骼、形态键与网格 | [bone info](tests/python/eevee_bone_info.py) · [shape key](tests/python/eevee_shape_key.py) · [geometry curvature](tests/python/eevee_geometry_curvature.py) · [gpu skinning](tests/python/eevee_gpu_skinning.py) · [gn mesh reuse](tests/python/eevee_gn_mesh_reuse.py) · [mesh tangent reuse](tests/python/mesh_tangent_reuse.py) |
-| 光照、纹理与循环 | [ibl nodes](tests/python/eevee_ibl_nodes.py) · [texture 3d](tests/python/eevee_texture_3d.py) · [world sun direction](tests/python/eevee_world_sun_direction.py) · [world sun direction viewport](tests/python/eevee_world_sun_direction_viewport.py) · [realtime sky](tests/python/eevee_realtime_sky.py) · [realtime sky viewport](tests/python/eevee_realtime_sky_viewport.py) · [repeat zone sockets](tests/python/eevee_repeat_zone_sockets.py) · [endfield rim](tests/python/eevee_endfield_rim.py) |
+| 光照、纹理与循环 | [ibl nodes](tests/python/eevee_ibl_nodes.py) · [texture 3d](tests/python/eevee_texture_3d.py) · [world sun direction](tests/python/eevee_world_sun_direction.py) · [world sun direction viewport](tests/python/eevee_world_sun_direction_viewport.py) · [realtime sky](tests/python/eevee_realtime_sky.py) · [realtime sky viewport](tests/python/eevee_realtime_sky_viewport.py) · [repeat zone sockets](tests/python/eevee_repeat_zone_sockets.py) |
 | 采样与反射 | [frame sampling](tests/python/eevee_frame_sampling.py) · [transparency noise](tests/python/eevee_transparency_noise.py) · [transparency noise coverage](tests/python/eevee_transparency_noise_coverage.py) · [blended planar](tests/python/eevee_blended_planar.py) · [blended ssr](tests/python/eevee_blended_ssr.py) · [deferred ssr first sample](tests/python/eevee_deferred_ssr_first_sample.py) |
 | DLSS 设置与硬件路径 | [dlss settings](tests/python/eevee_dlss_settings.py) · [dlss viewport](tests/python/eevee_dlss_viewport.py) · [dlss final render](tests/python/eevee_dlss_final_render.py) · [dlss rr](tests/python/eevee_dlss_rr.py) · [dlss dof](tests/python/eevee_dlss_dof.py) |
-| 合成与预览 | [compositor frame buffer](tests/python/compositor_frame_buffer.py) · [compositor taa effect](tests/python/compositor_taa_effect.py) · [compositor endfield auto exposure](tests/python/compositor_endfield_auto_exposure.py) · [compositor viewport camera](tests/python/compositor_viewport_camera.py) · [render compositor preview](tests/python/render_compositor_preview.py) |
+| 合成与预览 | [compositor frame buffer](tests/python/compositor_frame_buffer.py) · [compositor viewport camera](tests/python/compositor_viewport_camera.py) · [render compositor preview](tests/python/render_compositor_preview.py) |
 | 声音与打包检查 | [geometry nodes sound waveform](tests/python/geometry_nodes_sound_waveform.py) · [cycles cuda textures](tests/python/cycles_cuda_textures.py) |
 
-资源生成工具：[角色边光](tools/utils/author_endfield_rim_material.py) · [毛发论文拟合](tools/utils/author_deon_trt_paper.py) · [时间抗锯齿](tools/utils/author_compositor_taa.py) · [延迟自动曝光](tools/utils/author_compositor_endfield_auto_exposure.py) · [时空蓝噪声表](tools/utils/generate_eevee_transparency_stbn.mjs)
+资源生成工具：[时空蓝噪声表](tools/utils/generate_eevee_transparency_stbn.mjs)
