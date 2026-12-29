@@ -1,0 +1,13 @@
+# EEVEE Material Frame Buffer
+
+Updated 2026-12-10: the user superseded the original visible-fragment capture design with direct vertex-domain evaluation.
+
+Pair named Read Frame Buffer (Initial Value -> Value) and Set Frame Buffer (Value). Scalar float, one effective name and writer per GPU graph; transient renderer-owned history, never serialized. Preserve material/object/slot/view isolation, immutable exact timeline N-1 history, repeated-frame/sample behavior, gap/topology reset and correspondence under ordinary deformation.
+
+The writer and its dependencies are separately tagged and serialized into nodetree_frame_buffer_vert. On the first render sample, an independent PassSimple draws mesh corners as points with rasterization discarded, bypassing visibility/depth/occlusion. One deterministic first face-corner per point and material slot writes its value and validity to a point SSBO. Split UVs/normals use that representative corner, without averaging. Loose vertices outside material faces do not acquire state. Vertex-domain compatible math, textures and geometry attributes are evaluated at vertices; fragment derivatives, lighting/Shader to RGB, AO and screen-space ray queries are not equivalent vertex operations.
+
+Previous point values are uploaded per corner; the mesh vertex stage forwards previous value/validity through a perspective-correct smooth varying for surface display. No fragment capture image, barycentric triangle packing or CPU weighted resampling remains. GPU results are synchronously read back directly to existing CPU history and committed only after a successful frame. This is GPU vertex computation, NOT GPU-resident cross-frame storage; neighbor/index/offset reads and vector/multiple-state buffers remain out of scope.
+
+Use storage slots 12/13, avoiding EEVEE 0..7 and draw-manager 8..11/14..15. Borrow mesh VBOs only after extraction, draw exactly corners_num and keep them owned by the mesh cache. The reused material shader retains fragment descriptor requirements even with rasterization discarded, so bind its required resources explicitly. Evaluate before G-buffer release. Unsupported render paths remain unchanged: generated instances, GPU subdivision, edit-mode meshes, blended surfaces, panorama, Cycles and probe capture.
+
+Acceptance: Vulkan and OpenGL numerical renders show 0.125 -> 0.375 -> 0.625 feedback, gap reset, direct vertex step interpolation, independent shared-object history and feedback while fully offscreen or occluded. Run prior Instance Output regression and preserve old executable hashes. Interactive viewport performance and all shader node combinations require separate validation.

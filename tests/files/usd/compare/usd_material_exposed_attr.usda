@@ -1,0 +1,104 @@
+#usda 1.0
+(
+    defaultPrim = "root"
+    doc = "Blender v5.1.0 Alpha"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "root"
+{
+    def Xform "Plane"
+    {
+        def Mesh "Plane" (
+            active = true
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(-0.5, -0.5, 0), (0.5, 0.5, 0)]
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 3, 2]
+            rel material:binding = </root/_materials/Material>
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-0.5, -0.5, 0), (0.5, -0.5, 0), (-0.5, 0.5, 0), (0.5, 0.5, 0)]
+            texCoord2f[] primvars:st = [(0, 0), (1, 0), (0, 1), (1, 1)] (
+                interpolation = "faceVarying"
+            )
+            int[] primvars:st:indices = [0, 1, 3, 2]
+            uniform token subdivisionScheme = "none"
+        }
+    }
+
+    def Scope "_materials"
+    {
+        def Material "Material"
+        {
+            color3f inputs:MAT_diffuseColor = (0, 1, 0)
+            float inputs:MAT_roughness = 0.222
+            float inputs:MAT_opacity = 0.75
+            asset inputs:MAT_file = @./../textures/test_single.png@
+            string inputs:MAT_uvmap = "st"
+            token inputs:MAT_colorSpace = "sRGB"
+
+            token outputs:surface.connect = </root/_materials/Material/TestNodeGraph.outputs:surface>
+
+            def NodeGraph "TestNodeGraph"
+            {
+                color3f inputs:NG_diffuseColor.connect = </root/_materials/Material.inputs:MAT_diffuseColor>
+                float inputs:NG_mat_roughness.connect = </root/_materials/Material.inputs:MAT_roughness>
+                float inputs:NG_opacity.connect = </root/_materials/Material.inputs:MAT_opacity>
+                asset inputs:NG_file.connect = </root/_materials/Material.inputs:MAT_file>
+                string inputs:NG_uvmap.connect = </root/_materials/Material.inputs:MAT_uvmap>
+                token inputs:NG_colorSpace.connect = </root/_materials/Material.inputs:MAT_colorSpace>
+
+                token outputs:surface.connect = </root/_materials/Material/TestNodeGraph/Principled_BSDF.outputs:surface>
+
+                def Shader "Principled_BSDF"
+                {
+                    uniform token info:id = "UsdPreviewSurface"
+                    float inputs:clearcoat = 0
+                    float inputs:clearcoatRoughness = 0.03
+
+                    color3f inputs:diffuseColor = (1, 0, 0)
+                    color3f inputs:diffuseColor.connect = </root/_materials/Material/TestNodeGraph.inputs:NG_diffuseColor>
+
+                    float inputs:ior = 1.5
+                    float inputs:metallic = 0.666
+                    float inputs:metallic.connect = </root/_materials/Material/TestNodeGraph/Image_Texture.outputs:r>
+                    float inputs:opacity = 1
+                    float inputs:opacity.connect = </root/_materials/Material/TestNodeGraph.inputs:NG_opacity>
+
+                    float inputs:roughness = 0.666
+                    float inputs:roughness.connect = </root/_materials/Material/TestNodeGraph.inputs:NG_mat_roughness>
+
+                    float inputs:specular = 0.5
+                    token outputs:surface
+                }
+
+                def Shader "Image_Texture"
+                {
+                    uniform token info:id = "UsdUVTexture"
+                    asset inputs:file = @./textures/wrong.png@
+                    asset inputs:file.connect = </root/_materials/Material/TestNodeGraph.inputs:NG_file>
+                    token inputs:sourceColorSpace = "raw"
+                    token inputs:sourceColorSpace.connect = </root/_materials/Material/TestNodeGraph.inputs:NG_colorSpace>
+                    float2 inputs:st.connect = </root/_materials/Material/TestNodeGraph/uvmap.outputs:result>
+                    token inputs:wrapS = "repeat"
+                    token inputs:wrapT = "repeat"
+                    float outputs:r
+                }
+
+                def Shader "uvmap"
+                {
+                    uniform token info:id = "UsdPrimvarReader_float2"
+                    string inputs:varname = "wrong"
+                    string inputs:varname.connect = </root/_materials/Material/TestNodeGraph.inputs:NG_uvmap>
+                    float2 outputs:result
+                }
+            }
+        }
+    }
+}

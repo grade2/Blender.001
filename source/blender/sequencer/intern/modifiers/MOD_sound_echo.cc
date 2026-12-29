@@ -1,0 +1,57 @@
+/* SPDX-FileCopyrightText: 2025 Blender Authors
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+/** \file
+ * \ingroup sequencer
+ */
+
+#include "BLT_translation.hh"
+
+#include "DNA_sequence_types.h"
+
+#include "SEQ_modifier.hh"
+
+#include "RNA_access.hh"
+
+#include "UI_interface.hh"
+#include "UI_interface_layout.hh"
+
+#include "modifier.hh"
+
+namespace blender::seq {
+
+static void echomodifier_draw(const bContext * /*C*/, Panel *panel)
+{
+  ui::Layout &layout = *panel->layout;
+  PointerRNA *ptr = ui::panel_custom_data_get(panel);
+
+  layout.use_property_split_set(true);
+
+  ui::Layout &col = layout.column(false);
+
+  col.prop(ptr, "delay", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  col.prop(ptr, "feedback", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  col.prop(ptr, "mix", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+}
+
+static void echomodifier_register(ARegionType *region_type)
+{
+  modifier_panel_register(region_type, eSeqModifierType_Echo, echomodifier_draw);
+}
+
+StripModifierTypeInfo seqModifierType_Echo = {
+    /*idname*/ "Echo",
+    /*name*/ CTX_N_(BLT_I18NCONTEXT_ID_SEQUENCE, "Echo"),
+    /*struct_name*/ "EchoModifierData",
+    /*struct_size*/ sizeof(EchoModifierData),
+    /*new_data*/ modifier_new_data_default<EchoModifierData>,
+    /*free_data*/ nullptr,
+    /*copy_data*/ modifier_copy_data_default<EchoModifierData>,
+    /*apply*/ nullptr,
+    /*panel_register*/ echomodifier_register,
+    /*blend_write*/ nullptr,
+    /*blend_read*/ nullptr,
+};
+
+};  // namespace blender::seq
