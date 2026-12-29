@@ -103,7 +103,7 @@ static GPUNodeLink *integer_input_link(const bNode &node,
   }
   /* The legacy CPU stack stores defaults as floats, which can round mesh point IDs. */
   const bNodeSocket &socket = *node.input_by_identifier(UString(identifier));
-  return GPU_constant(&socket.default_value_typed<bNodeSocketValueInt>()->value);
+  return GPU_constant(socket.default_value_typed<bNodeSocketValueInt>()->value);
 }
 
 static int frame_buffer_read_slot(GPUMaterial *mat, const bNode &node, GPUFrameBufferStateType type)
@@ -130,20 +130,20 @@ static int read_gpu(GPUMaterial *mat,
   const int current_index = 0;
   GPUNodeLink *index = mode == SHD_FRAME_BUFFER_INDEX ?
                            integer_input_link(*node, in, "Index") :
-                           GPU_constant(&current_index);
+                           GPU_constant(current_index);
   /* Code generation assigns the read ID after collecting all live read nodes. */
   const int read_id = -1;
-  if (!GPU_link(mat,
-                is_vector ? "node_material_buffer_read_vector" : "node_material_buffer_read",
-                GPU_node_get_input_link(*node, in, is_vector ? "Initial Vector" : "Initial Value"),
-                GPU_constant(&slot),
-                GPU_constant(&mode),
-                index,
-                GPU_constant(&read_id),
-                GPU_kernel_globals(),
-                GPU_shading_data(),
-                &GPU_node_get_output(*node, out, is_vector ? "Vector" : "Value").link,
-                &GPU_node_get_output(*node, out, "Valid").link))
+  if (!GPU_node_graph_link(GPU_material_node_graph(*mat),
+                           is_vector ? "node_material_buffer_read_vector" : "node_material_buffer_read",
+                           {GPU_node_get_input_link(*node, in, is_vector ? "Initial Vector" : "Initial Value"),
+                            GPU_constant(slot),
+                            GPU_constant(mode),
+                            index,
+                            GPU_constant(read_id),
+                            GPU_kernel_globals(),
+                            GPU_shading_data()},
+                           {&GPU_node_get_output(*node, out, is_vector ? "Vector" : "Value").link,
+                            &GPU_node_get_output(*node, out, "Valid").link}))
   {
     return false;
   }
@@ -164,13 +164,13 @@ static int set_gpu(GPUMaterial *mat,
   const int slot = GPU_material_frame_buffer_register(
       mat, storage.buffer_name, type, true, node->custom2 == 1);
   GPUNodeLink *outlink = nullptr;
-  if (!GPU_link(mat,
-                is_vector ? "node_material_buffer_write_vector" : "node_material_buffer_write",
-                GPU_node_get_input_link(*node, in, is_vector ? "Vector" : "Value"),
-                GPU_constant(&slot),
-                GPU_kernel_globals(),
-                GPU_shading_data(),
-                &outlink))
+  if (!GPU_node_graph_link(GPU_material_node_graph(*mat),
+                           is_vector ? "node_material_buffer_write_vector" : "node_material_buffer_write",
+                           {GPU_node_get_input_link(*node, in, is_vector ? "Vector" : "Value"),
+                            GPU_constant(slot),
+                            GPU_kernel_globals(),
+                            GPU_shading_data()},
+                           {&outlink}))
   {
     return false;
   }
@@ -193,12 +193,12 @@ static int vertex_info_gpu(GPUMaterial *mat,
 {
   GPU_material_flag_set(mat, GPU_MATFLAG_FRAME_BUFFER);
   GPU_material_flag_set(mat, GPU_MATFLAG_VERTEX_TOPOLOGY);
-  return GPU_link(mat,
-                  "node_material_buffer_vertex_info",
-                  GPU_kernel_globals(),
-                  GPU_shading_data(),
-                  &GPU_node_get_output(*node, out, "Vertex Index").link,
-                  &GPU_node_get_output(*node, out, "Vertex Count").link);
+  return GPU_node_graph_link(GPU_material_node_graph(*mat),
+                             "node_material_buffer_vertex_info",
+                             {GPU_kernel_globals(),
+                              GPU_shading_data()},
+                             {&GPU_node_get_output(*node, out, "Vertex Index").link,
+                              &GPU_node_get_output(*node, out, "Vertex Count").link});
 }
 
 static void vertex_neighbor_declare(NodeDeclarationBuilder &b)
@@ -218,15 +218,15 @@ static int vertex_neighbor_gpu(GPUMaterial *mat,
 {
   GPU_material_flag_set(mat, GPU_MATFLAG_FRAME_BUFFER);
   GPU_material_flag_set(mat, GPU_MATFLAG_VERTEX_TOPOLOGY);
-  return GPU_link(mat,
-                  "node_material_buffer_neighbor",
-                  integer_input_link(*node, in, "Vertex Index"),
-                  integer_input_link(*node, in, "Neighbor Ordinal"),
-                  GPU_kernel_globals(),
-                  GPU_shading_data(),
-                  &GPU_node_get_output(*node, out, "Neighbor Index").link,
-                  &GPU_node_get_output(*node, out, "Neighbor Count").link,
-                  &GPU_node_get_output(*node, out, "Valid").link);
+  return GPU_node_graph_link(GPU_material_node_graph(*mat),
+                             "node_material_buffer_neighbor",
+                             {integer_input_link(*node, in, "Vertex Index"),
+                              integer_input_link(*node, in, "Neighbor Ordinal"),
+                              GPU_kernel_globals(),
+                              GPU_shading_data()},
+                             {&GPU_node_get_output(*node, out, "Neighbor Index").link,
+                              &GPU_node_get_output(*node, out, "Neighbor Count").link,
+                              &GPU_node_get_output(*node, out, "Valid").link});
 }
 
 static void vertex_field_statistics_declare(NodeDeclarationBuilder &b)
@@ -252,16 +252,16 @@ static int vertex_field_statistics_gpu(GPUMaterial *mat,
 {
   const int slot = frame_buffer_read_slot(mat, *node, GPUFrameBufferStateType::Float);
   GPU_material_flag_set(mat, GPU_MATFLAG_FRAME_BUFFER);
-  return GPU_link(mat,
-                  "node_material_buffer_statistics",
-                  GPU_constant(&slot),
-                  GPU_kernel_globals(),
-                  GPU_shading_data(),
-                  &GPU_node_get_output(*node, out, "Min").link,
-                  &GPU_node_get_output(*node, out, "Max").link,
-                  &GPU_node_get_output(*node, out, "Mean").link,
-                  &GPU_node_get_output(*node, out, "Count").link,
-                  &GPU_node_get_output(*node, out, "Valid").link);
+  return GPU_node_graph_link(GPU_material_node_graph(*mat),
+                             "node_material_buffer_statistics",
+                             {GPU_constant(slot),
+                              GPU_kernel_globals(),
+                              GPU_shading_data()},
+                             {&GPU_node_get_output(*node, out, "Min").link,
+                              &GPU_node_get_output(*node, out, "Max").link,
+                              &GPU_node_get_output(*node, out, "Mean").link,
+                              &GPU_node_get_output(*node, out, "Count").link,
+                              &GPU_node_get_output(*node, out, "Valid").link});
 }
 
 static int vertex_field_neighborhood_gpu(GPUMaterial *mat,
@@ -273,18 +273,18 @@ static int vertex_field_neighborhood_gpu(GPUMaterial *mat,
   const int slot = frame_buffer_read_slot(mat, *node, GPUFrameBufferStateType::Float);
   const int read_id = -1;
   GPU_material_flag_set(mat, GPU_MATFLAG_FRAME_BUFFER);
-  return GPU_link(mat,
-                  "node_material_buffer_neighborhood",
-                  GPU_constant(&slot),
-                  GPU_constant(&read_id),
-                  GPU_kernel_globals(),
-                  GPU_shading_data(),
-                  &GPU_node_get_output(*node, out, "Min").link,
-                  &GPU_node_get_output(*node, out, "Max").link,
-                  &GPU_node_get_output(*node, out, "Mean").link,
-                  &GPU_node_get_output(*node, out, "Count").link,
-                  &GPU_node_get_output(*node, out, "Valid").link,
-                  &GPU_node_get_output(*node, out, "Difference Sum").link);
+  return GPU_node_graph_link(GPU_material_node_graph(*mat),
+                             "node_material_buffer_neighborhood",
+                             {GPU_constant(slot),
+                              GPU_constant(read_id),
+                              GPU_kernel_globals(),
+                              GPU_shading_data()},
+                             {&GPU_node_get_output(*node, out, "Min").link,
+                              &GPU_node_get_output(*node, out, "Max").link,
+                              &GPU_node_get_output(*node, out, "Mean").link,
+                              &GPU_node_get_output(*node, out, "Count").link,
+                              &GPU_node_get_output(*node, out, "Valid").link,
+                              &GPU_node_get_output(*node, out, "Difference Sum").link});
 }
 
 static bool node_add_ui_poll(const bContext *C)

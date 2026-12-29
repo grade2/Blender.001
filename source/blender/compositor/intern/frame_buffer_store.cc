@@ -574,7 +574,7 @@ bool FrameBufferStore::read(const StringRef view,
 FrameBufferWriteStatus FrameBufferStore::write(const StringRef view,
                                                const FrameBufferScope scope,
                                                const StringRef name,
-                                               Result &result)
+                                                const Result &result)
 {
   if (!impl_->staging || name.is_empty()) {
     return FrameBufferWriteStatus::Invalid;

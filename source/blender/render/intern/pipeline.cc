@@ -14,6 +14,7 @@
 #include <cstring>
 #include <forward_list>
 #include <memory>
+#include <string>
 
 #include "DNA_anim_types.h"
 #include "DNA_defs.h"
@@ -28,9 +29,11 @@
 #include "MEM_guardedalloc.h"
 
 #include "BLI_fileops.hh"
+#include "BLI_hash.hh"
 #include "BLI_listbase.hh"
 #include "BLI_map.hh"
 #include "BLI_mutex.hh"
+#include "BLI_path_utils.hh"
 #include "BLI_rect.hh"
 #include "BLI_string_utf8.hh"
 #include "BLI_threads.hh"
@@ -42,6 +45,7 @@
 #include "BLT_translation.hh"
 
 #include "BKE_anim_data.hh"
+#include "BKE_appdir.hh"
 #include "BKE_animsys.hh" /* <------ should this be here?, needed for sequencer update */
 #include "BKE_callbacks.hh"
 #include "BKE_camera.h"
@@ -64,6 +68,7 @@
 
 #include "NOD_composite.hh"
 
+#include "COM_frame_buffer_store.hh"
 #include "COM_node_group_operation.hh"
 #include "COM_render_context.hh"
 
@@ -416,7 +421,10 @@ void RE_ReleaseResultImageViews(Render *re, RenderResult *rr)
   }
 }
 
-void RE_AcquireResultImage(Render *re, RenderResult *rr, const int view_id)
+void RE_AcquireResultImage(Render *re,
+                           RenderResult *rr,
+                           const int view_id,
+                           const bool use_compositor_preview)
 {
   *rr = RenderResult();
 
@@ -441,12 +449,19 @@ void RE_AcquireResultImage(Render *re, RenderResult *rr, const int view_id)
        *
        * The thread safety is ensured via the `re->resultmutex`. */
       rr->ibuf = rv->ibuf;
+      if (use_compositor_preview && !rr->ibuf) {
+        const auto preview = re->compositor_preview.find(rv->name);
+        if (preview != re->compositor_preview.end()) {
+          rr->ibuf = preview->second.get();
+          rr->have_combined = true;
+        }
+      }
 
       /* active layer */
       rl = render_get_single_layer(re, re->result);
 
       if (rl) {
-        if (rv->ibuf == nullptr) {
+        if (rr->ibuf == nullptr) {
           rr->ibuf = RE_RenderLayerGetPassImBuf(rl, RE_PASSNAME_COMBINED, rv->name);
         }
       }
@@ -1272,6 +1287,39 @@ static bool node_tree_has_linked_file_output(const bNodeTree *node_tree)
   return false;
 }
 
+static bool scene_uses_compositor_frame_buffers(const Scene &scene)
+{
+  VectorSet<const bNodeTree *> visited;
+  const auto tree_uses_buffers = [&](const auto &self, const bNodeTree *tree) -> bool {
+    if (!tree || !visited.add(tree)) {
+      return false;
+    }
+    tree->ensure_topology_cache();
+    for (const bNode *node : tree->all_nodes()) {
+      if (node->is_muted()) {
+        continue;
+      }
+      if (node->is_type("CompositorNodeSetFrameBuffer"_ustr) ||
+          node->is_type("CompositorNodeReadFrameBuffer"_ustr))
+      {
+        return true;
+      }
+      if (node->is_group() && self(self, reinterpret_cast<const bNodeTree *>(node->id))) {
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const SceneCompositorEffect &effect : scene.compositor_effects) {
+    if (is_effect_enabled(effect, bke::compositor::ExecutionMode::Render) &&
+        tree_uses_buffers(tree_uses_buffers, effect.node_group))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
 /* Checks if the given scene has any active compositor file outputs. */
 static bool scene_has_compositor_file_output(const Scene &scene)
 {
@@ -1299,11 +1347,18 @@ static bool scene_has_any_compositor_output(const Scene &scene)
   return scene_has_compositor_file_output(scene);
 }
 
+static uint64_t compositor_durable_id_hash(const ID &id)
+{
+  const char *library_path = id.lib ? BKE_main_blendfile_path_from_library(*id.lib) : "";
+  return get_default_hash(StringRef(id.name), StringRef(library_path));
+}
+
 /* Render compositor nodes, along with any scenes required for them.
  * The result will be output into a compositing render layer in the render result. */
-static void do_render_compositor(Render *re)
+static bool do_render_compositor(Render *re, compositor::FrameBufferStore *frame_buffer_store)
 {
   bool update_newframe = false;
+  bool history_complete = false;
 
   VectorSet<Scene *> needed_scenes_to_render = get_scenes_that_needs_render_by_compositor(
       *re->pipeline_scene_eval);
@@ -1376,7 +1431,48 @@ static void do_render_compositor(Render *re)
 
         compositor::RenderContext compositor_render_context;
         compositor_render_context.is_animation_render = re->flag & R_ANIMATION;
+        uint64_t layer_identity = get_default_hash(StringRef(re->single_view_layer));
+        if (frame_buffer_store && !(re->r.scemode & R_SINGLE_LAYER)) {
+          for (const ViewLayer &view_layer : re->scene->view_layers) {
+            if (view_layer.flag & VIEW_LAYER_RENDER) {
+              layer_identity = get_default_hash(layer_identity, StringRef(view_layer.name));
+            }
+          }
+        }
+        Vector<std::string> expected_views;
+        VectorSet<std::string> completed_views;
+        if (frame_buffer_store) {
+          if (re->r.scemode & R_MULTIVIEW) {
+            for (const SceneRenderView &view : re->r.views) {
+              if (BKE_scene_multiview_is_render_view_active(&re->r, &view)) {
+                expected_views.append(view.name);
+              }
+            }
+          }
+          if (expected_views.is_empty()) {
+            expected_views.append("");
+          }
+          frame_buffer_store->begin_frame(re->r.cfra, expected_views.as_span());
+        }
+        bool views_match = true;
         for (RenderView &rv : re->result->views) {
+          if (frame_buffer_store && re->display->test_break()) {
+            break;
+          }
+          uint64_t history_identity = 0;
+          uint64_t durable_identity = 0;
+          if (frame_buffer_store) {
+            Object *camera = re->camera_override ? re->camera_override : re->scene->camera;
+            camera = BKE_camera_multiview_render(*re->main, re->scene, camera, rv.name);
+            history_identity = get_default_hash(re->scene->id.session_uid,
+                                                layer_identity,
+                                                camera ? camera->id.session_uid : 0u);
+            durable_identity = get_default_hash(compositor_durable_id_hash(re->scene->id),
+                                                layer_identity,
+                                                camera ? compositor_durable_id_hash(camera->id) :
+                                                         uint64_t(0));
+            views_match &= expected_views.contains(rv.name) && completed_views.add(rv.name);
+          }
           RE_compositor_execute(render::CompositorInputData(*re,
                                                             *re->main,
                                                             *re->pipeline_scene_eval,
@@ -1384,9 +1480,17 @@ static void do_render_compositor(Render *re)
                                                             rv.name,
                                                             &compositor_render_context,
                                                             needed_side_effects_outputs,
-                                                            false));
+                                                            false,
+                                                            nullptr,
+                                                            frame_buffer_store,
+                                                            history_identity,
+                                                            durable_identity));
         }
-        compositor_render_context.save_file_outputs(re->pipeline_scene_eval);
+        const bool file_outputs_saved = compositor_render_context.save_file_outputs(
+            re->pipeline_scene_eval);
+        history_complete = frame_buffer_store && file_outputs_saved && views_match &&
+                           !re->display->test_break() &&
+                           completed_views.size() == expected_views.size();
       }
     }
   }
@@ -1396,6 +1500,7 @@ static void do_render_compositor(Render *re)
     re->result->renlay = render_get_single_layer(re, re->result);
     re->display->display_update(re->result);
   }
+  return history_complete;
 }
 
 static void renderresult_set_passes_metadata(Render *re)
@@ -1572,9 +1677,11 @@ static void do_render_sequencer(Render *re)
 /* ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ */
 
 /* Render full pipeline, using render engine, sequencer and compositing nodes. */
-static void do_render_full_pipeline(Render *re)
+static bool do_render_full_pipeline(Render *re,
+                                    compositor::FrameBufferStore *frame_buffer_store = nullptr)
 {
   bool render_seq = false;
+  bool history_complete = false;
 
   re->display->current_scene_update_cb(re->display->suh, re->scene);
 
@@ -1599,7 +1706,7 @@ static void do_render_full_pipeline(Render *re)
     re->display->display_update(re->result);
   }
   else {
-    do_render_compositor(re);
+    history_complete = do_render_compositor(re, frame_buffer_store);
   }
 
   re->i.lastframetime = BLI_time_now_seconds() - re->i.starttime;
@@ -1622,6 +1729,7 @@ static void do_render_full_pipeline(Render *re)
       re->display->display_update(re->result);
     }
   }
+  return history_complete;
 }
 
 static bool check_valid_compositing_camera(const Main &bmain,
@@ -2397,6 +2505,54 @@ static void touch_file(const char *filepath)
   }
 }
 
+static void configure_compositor_frame_buffer_checkpoint(compositor::FrameBufferStore &store,
+                                                         const Main &bmain,
+                                                         const Scene &scene)
+{
+  const char *job_token = std::getenv("BLENDER_COMPOSITOR_FRAME_BUFFER_CHECKPOINT");
+  if (!job_token || !job_token[0]) {
+    return;
+  }
+
+  char blend_path[FILE_MAX];
+  STRNCPY(blend_path, BKE_main_blendfile_path(&bmain));
+  BLI_path_normalize(blend_path);
+  BLI_stat_t blend_stat;
+  if (!BLI_path_extension_check(blend_path, ".blend") || !BLI_is_file(blend_path) ||
+      BLI_stat(blend_path, &blend_stat) != 0)
+  {
+    return;
+  }
+
+  const uint64_t checkpoint_identity = get_default_hash(StringRef(blend_path),
+                                                        uint64_t(blend_stat.st_mtime),
+                                                        uint64_t(blend_stat.st_size),
+                                                        compositor_durable_id_hash(scene.id),
+                                                        StringRef(job_token));
+  const std::string filename = fmt::format("blender-compositor-frame-buffer-{:016x}.bin",
+                                           checkpoint_identity);
+  char path[FILE_MAX];
+  BLI_path_join(path, BKE_tempdir_base(), filename.c_str());
+  store.set_checkpoint_path(path);
+}
+
+/* The display timer may fire only after the next frame has replaced the render result.
+ * Retain just the completed view buffers, never the render layers or passes. */
+static void render_animation_preview_update(Render *re, const bool keep_output)
+{
+  BLI_rw_mutex_lock(&re->resultmutex, THREAD_LOCK_WRITE);
+  re->compositor_preview.clear();
+  if (keep_output && re->result && re->result->have_combined) {
+    for (RenderView &view : re->result->views) {
+      if (view.ibuf) {
+        IMB_refImBuf(view.ibuf);
+        re->compositor_preview.emplace(view.name, Render::PreviewBuffer(view.ibuf, IMB_freeImBuf));
+      }
+    }
+  }
+  BLI_rw_mutex_unlock(&re->resultmutex);
+}
+
 void RE_RenderAnim(Render *re,
                    Main *bmain,
                    Scene *scene,
@@ -2491,8 +2647,13 @@ void RE_RenderAnim(Render *re,
   G.is_rendering = true;
 
   re->flag |= R_ANIMATION;
+  const bool preview = !G.background && !re->display_shared &&
+                       re->display->display_update_cb != result_rcti_nothing;
   DEG_graph_id_tag_update(re->main, re->pipeline_depsgraph, &re->scene->id, ID_RECALC_AUDIO_MUTE);
 
+  compositor::FrameBufferStore frame_buffer_store;
+  configure_compositor_frame_buffer_checkpoint(frame_buffer_store, *bmain, *scene);
+  bool history_frames_succeeded = true;
   scene->r.subframe = 0.0f;
   for (nfra = sfra, scene->r.cfra = sfra; scene->r.cfra <= efra; scene->r.cfra++) {
     CLOG_INFO(&LOG, "Rendering frame %d", nfra);
@@ -2614,8 +2775,16 @@ void RE_RenderAnim(Render *re,
     /* run callbacks before rendering, before the scene is updated */
     render_callback_exec_id(re, re->main, &scene->id, BKE_CB_EVT_RENDER_PRE);
 
-    do_render_full_pipeline(re);
+    compositor::FrameBufferStore *store =
+        re->r.subframe == 0.0f && scene_uses_compositor_frame_buffers(*scene) ?
+            &frame_buffer_store :
+            nullptr;
+    const bool history_complete = do_render_full_pipeline(re, store);
     totrendered++;
+    if (preview && !G.is_break) {
+      render_animation_preview_update(re, !RE_seq_render_active(scene, &re->r) &&
+                                              scene_has_compositor_output(*re->pipeline_scene_eval));
+    }
 
     const bool should_write = !(re->flag & R_SKIP_WRITE);
     bool is_written = false;
@@ -2629,6 +2798,14 @@ void RE_RenderAnim(Render *re,
     }
     else {
       G.is_break = true;
+    }
+
+    if (store) {
+      const bool outputs_complete = !should_write || !do_write_file || is_written;
+      history_frames_succeeded &= RE_compositor_finish_frame(
+          *re,
+          *store,
+          history_complete && outputs_complete && !G.is_break && !re->display->test_break());
     }
 
     /* A written frame is complete, even if cancelled during file save. */
@@ -2672,6 +2849,9 @@ void RE_RenderAnim(Render *re,
     }
   }
 
+  if (preview) {
+    render_animation_preview_update(re, false);
+  }
   /* end movie */
   if (is_movie && do_write_file) {
     if (!re_movie_free_all(re)) {
@@ -2695,6 +2875,10 @@ void RE_RenderAnim(Render *re,
                           G.is_break ? BKE_CB_EVT_RENDER_CANCEL : BKE_CB_EVT_RENDER_COMPLETE);
   BKE_sound_reset_scene_specs(re->pipeline_scene_eval);
 
+  if (!G.is_break && history_frames_succeeded && totrendered > 0) {
+    frame_buffer_store.remove_checkpoint();
+  }
+  RE_compositor_clear_frame_history(*re, frame_buffer_store);
   render_pipeline_free(re);
 
   /* UGLY WARNING */

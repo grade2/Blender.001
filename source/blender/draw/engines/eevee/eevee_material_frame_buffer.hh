@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "BLI_map.hh"
 #include "GPU_storage_buffer.hh"
 #include "GPU_vertex_field.hh"
 
@@ -15,6 +16,7 @@
 namespace blender::eevee {
 
 class Instance;
+struct MaterialFrameBufferTopology;
 
 /** Shared vertex reads and private state for one compiled output zone. */
 struct InstanceFieldBinding {
@@ -62,6 +64,7 @@ class MaterialFrameBuffer {
     gpu::StorageBuf *history_data;
     int points_num;
     int corners_num;
+    gpu::IndexBuf *owners;
     GPUMaterial *material;
     draw::Batch *geometry;
     draw::ResourceHandleRange handle;
@@ -70,6 +73,7 @@ class MaterialFrameBuffer {
   };
 
   MaterialFrameBufferHistory *history_ = nullptr;
+  Map<uint32_t, std::unique_ptr<MaterialFrameBufferTopology>> topologies_;
   Vector<Target> targets_;
   Vector<gpu::StorageBuf *> point_buffers_;
   gpu::StorageBuf *zero_points_ = nullptr;
@@ -83,7 +87,9 @@ class MaterialFrameBuffer {
   void ensure_empty_buffers();
 
  public:
+  MaterialFrameBuffer();
   ~MaterialFrameBuffer();
+  MaterialFrameBufferTopology &topology_for(uint32_t object_uid, const Mesh &mesh, int slots);
   void set_history(MaterialFrameBufferHistory *history);
   void begin_frame(int frame);
   void begin_sync();
@@ -110,12 +116,8 @@ class MaterialFrameBuffer {
             draw::Batch &geometry,
             draw::ResourceHandleRange handle,
             const MaterialFrameBufferKey &key = {},
-            int points_num = 0,
+            MaterialFrameBufferTopology *topology = nullptr,
             Span<int> corner_verts = {},
-            Span<int> point_corners = {},
-            int corners_num = 0,
-            Span<int2> adjacency = {},
-            Span<int> neighbors = {},
             Span<InstanceFieldBinding *> consumers = {});
 
   void evaluate(Instance &inst, draw::View &view, bool before_shading);

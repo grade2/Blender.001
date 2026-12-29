@@ -237,6 +237,27 @@ def check_transparency_order(filepath):
         assert all(abs(a - b) < 0.02 for a, b in zip(actual, expected)), (order, actual, expected)
 
 
+def check_constant_position_default(scene, material, filepath, zone_output):
+    tree = material.node_tree
+    position = zone_output.inputs["Position"]
+    for link in list(position.links):
+        tree.links.remove(link)
+    # Constant absolute positions collapse the instances to a point. They must not silently
+    # fall back to the source mesh position when the material output uses an AUTO socket.
+    position.default_value = (0.0, 0.0, -3.5)
+
+    native = next(node for node in tree.nodes if node.type == "OUTPUT_MATERIAL")
+    surface = native.inputs["Surface"]
+    for link in list(surface.links):
+        tree.links.remove(link)
+    transparent = tree.nodes.new("ShaderNodeBsdfTransparent")
+    tree.links.new(transparent.outputs[0], surface)
+
+    actual = render_samples(scene, filepath)
+    print(f"Constant Position default: {actual}", flush=True)
+    assert all(rgba[3] < 0.01 for rgba in actual), actual
+
+
 def check_live_edits():
     scene, material = make_scene()
     tree = material.node_tree
@@ -321,6 +342,7 @@ def main():
         offset_x.default_value = FIRST_INSTANCE[0] - SOURCE[0]
         check_back_faces_only(scene, material, filepath, zone_output, emission, offset_x)
         check_backfaces(scene, material, filepath, zone_output, emission, backfacing)
+        check_constant_position_default(scene, material, filepath, zone_output)
         check_transparency_order(filepath)
 
 

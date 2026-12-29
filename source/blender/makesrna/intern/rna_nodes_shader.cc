@@ -195,6 +195,12 @@ static const EnumPropertyItem rna_enum_shader_attribute_type_items[] = {
      0,
      "Light",
      "The attribute is associated with the Light that is being rendered"},
+    {SHD_ATTRIBUTE_SHAPE_KEY,
+     "SHAPE_KEY",
+     0,
+     "Shape Key",
+     "Read the unmasked, unit-weight local displacement (Vector) and slider value (Factor) "
+     "of a relative mesh shape key in EEVEE"},
 };
 
 static const EnumPropertyItem rna_enum_shader_vect_transform_space_items[] = {
@@ -486,7 +492,8 @@ static Span<EnumPropertyItem> rna_NodeShaderAttribute_type_itemf(bContext *C,
   return itemf_function_check(
       rna_enum_shader_attribute_type_items,
       [&](const EnumPropertyItem *item) {
-        return supports_light_attributes || item->value != SHD_ATTRIBUTE_LIGHT;
+        return supports_light_attributes ||
+               !ELEM(item->value, SHD_ATTRIBUTE_LIGHT, SHD_ATTRIBUTE_SHAPE_KEY);
       },
       r_items);
 }

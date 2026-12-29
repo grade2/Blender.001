@@ -1679,6 +1679,7 @@ bool BKE_image_render_write(ReportList *reports,
 
     if (image_format.imtype == R_IMF_IMTYPE_MULTILAYER) {
       printf("Stereo 3D not supported for MultiLayer image: %s\n", filepath);
+      ok = false;
     }
     else {
       ImBuf *ibuf_arr[3] = {nullptr};

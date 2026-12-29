@@ -92,7 +92,8 @@ static int node_gpu(GPUMaterial *mat,
                                    tex->slices,
                                    tex->grid_name,
                                    sampler_state);
-  return GPU_stack_link(mat, node, "node_tex_image_3d", in, out, link);
+  return GPU_node_graph_stack_link(
+      GPU_material_node_graph(*mat), node, "node_tex_image_3d", in, out, {link});
 }
 
 }  // namespace nodes::node_shader_tex_image_3d_cc

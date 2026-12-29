@@ -31,6 +31,7 @@ namespace blender {
 
 struct GHash;
 struct GPUMaterial;
+struct GPUMaterialImage3D;
 struct GPUInput;
 struct GPUNodeGraph;
 struct GPUNodeLink;
@@ -44,6 +45,8 @@ struct Image;
 struct ImageUser;
 struct Main;
 struct Material;
+struct NodeTexSky;
+struct Object;
 struct Scene;
 struct bNode;
 struct bNodeTree;
@@ -113,7 +116,13 @@ enum eGPUMaterialFlag {
      GBuffer to store the roughness. */
   GPU_MATFLAG_DIFFUSE_ROUGHNESS = (1 << 26),
 
+  /* Signals that the material samples light probes during surface evaluation. */
+  GPU_MATFLAG_IBL = (1 << 27),
+
   /* Tells the render engine the material was just compiled or updated. */
+  GPU_MATFLAG_FRAME_BUFFER = (1 << 28),
+  GPU_MATFLAG_VERTEX_TOPOLOGY = (1 << 15),
+  GPU_MATFLAG_INSTANCE_STATE = (1 << 30),
   GPU_MATFLAG_UPDATED = (1 << 29),
 };
 ENUM_OPERATORS(eGPUMaterialFlag);
@@ -156,7 +165,8 @@ GPUMaterialFromNodeTreeResult GPU_material_from_nodetree(
     bool deferred_compilation,
     GPUCodegenCallbackFn callback,
     void *thunk,
-    GPUMaterialPassReplacementCallbackFn pass_replacement_cb = nullptr);
+    GPUMaterialPassReplacementCallbackFn pass_replacement_cb = nullptr,
+    int instance_output_node_id = 0);
 
 /* A callback passed to GPU_material_from_callbacks to construct the material graph by adding and
  * linking the necessary GPU material nodes. */
@@ -200,6 +210,9 @@ eGPUMaterialOptimizationStatus GPU_material_optimization_status(GPUMaterial *mat
 uint64_t GPU_material_compilation_timestamp(GPUMaterial *mat);
 
 gpu::UniformBuf *GPU_material_uniform_buffer_get(GPUMaterial *material);
+/** Active Sun inputs in node-tree UBO order, after pruning unused graph branches. */
+Span<const Object *> GPU_material_sun_objects(const GPUMaterial *material);
+void GPU_material_update_sun_directions(GPUMaterial *material, Span<float3> directions);
 /**
  * Create dynamic UBO from parameters
  *
@@ -374,23 +387,78 @@ struct GPUMaterialTexture {
   bool iuser_available;
   gpu::Texture **colorband;
   gpu::Texture **sky;
+  GPUMaterialImage3D *image_3d = nullptr;
+  /* Only the transmittance sampler owns the descriptor for the three lookups. */
+  struct GPURealtimeSky *realtime_sky = nullptr;
   char sampler_name[32];       /* Name of sampler in GLSL. */
   char tiled_mapping_name[32]; /* Name of tile mapping sampler in GLSL. */
   int users;
   GPUSamplerState sampler_state;
 };
 
+/** One instance in the inlined shader graph. Textures are owned by the EEVEE view,
+ * not by the material (which may be shared between views). */
+struct GPURealtimeSky {
+  float4 weather;  /* Air, aerosols, ozone, ground albedo. */
+  float4 observer; /* Altitude, fallback elevation and azimuth, quality. */
+  float2 disc;
+  const Object *sun;
+  bool use_view;
+  const GPUMaterialTexture *transmittance;
+  const GPUMaterialTexture *scattering;
+  const GPUMaterialTexture *view;
+};
+
+bool GPU_realtime_sky_link(GPUMaterial *material,
+                           bNode *node,
+                           GPUNodeStack *in,
+                           GPUNodeStack *out,
+                           const NodeTexSky &sky,
+                           const float xyz_to_r[3],
+                           const float xyz_to_g[3],
+                           const float xyz_to_b[3]);
+
 ListBaseT<GPUMaterialAttribute> GPU_material_attributes(const GPUMaterial *material);
 ListBaseT<GPUMaterialTexture> GPU_material_textures(GPUMaterial *material);
+
+enum class GPUBoneOutput : uint8_t {
+  None,
+  HEAD,
+  TAIL,
+  X_AXIS,
+  Y_AXIS,
+  Z_AXIS,
+  ROTATION,
+  SCALE,
+  EXISTS,
+  POSE_X,
+  POSE_Y,
+  POSE_Z,
+  REST_X,
+  REST_Y,
+  REST_Z,
+  REST_HEAD,
+};
+
+struct GPUBoneAttribute {
+  /* Never retain pointers into the evaluated dependency graph in a compiled material. */
+  uint32_t armature_uid = 0; /* Zero: use the armature of the drawn object. */
+  uint8_t space = 0;
+  GPUBoneOutput output = GPUBoneOutput::None;
+
+  bool operator==(const GPUBoneAttribute &) const = default;
+};
 
 struct GPUUniformAttr {
   GPUUniformAttr *next, *prev;
 
   /* Meaningful part of the attribute set key. */
   char name[/*MAX_CUSTOMDATA_LAYER_NAME*/ 68];
-  /** Hash of `name[MAX_CUSTOMDATA_LAYER_NAME] + use_dupli`. */
+  /** Key includes the bone binding for pose attributes. */
   uint32_t hash_code;
   bool use_dupli;
+  bool is_shape_key;
+  GPUBoneAttribute bone;
 
   /* Helper fields used by code generation. */
   short id;
@@ -620,6 +688,10 @@ struct GPUCodegenOutput {
   std::string attr_load;
   /* Node-tree functions calls. */
   GPUGraphOutput displacement;
+  GPUGraphOutput frame_buffer;
+  GPUGraphOutput frame_buffer_reads;
+  int frame_buffer_read_count = 0;
+  Vector<std::string> frame_buffer_varying_names;
   GPUGraphOutput surface;
   GPUGraphOutput volume;
   GPUGraphOutput thickness;
@@ -643,6 +715,7 @@ GPUNodeLink *GPU_constant(T) = delete;
 
 GPUNodeLink *GPU_uniform(const GPUInputConstantData &value);
 GPUNodeLink *GPU_uniform(const GPUNodeStack &stack);
+GPUNodeLink *GPU_uniform_sun_direction(const Object *object);
 template<typename T>
   requires(std::is_pointer_v<T> || std::is_null_pointer_v<T>)
 GPUNodeLink *GPU_uniform(T) = delete;
@@ -685,12 +758,23 @@ GPUNodeLink *GPU_attribute_with_default(GPUMaterial *mat,
 GPUNodeLink *GPU_uniform_attribute(GPUMaterial *mat,
                                    const char *name,
                                    bool use_dupli,
-                                   uint32_t *r_hash);
+                                   uint32_t *r_hash,
+                                   GPUBoneAttribute bone = {},
+                                   bool is_shape_key = false);
 GPUNodeLink *GPU_layer_attribute(GPUMaterial *mat, const char *name);
 GPUNodeLink *GPU_image(GPUMaterial *mat,
                        Image *ima,
                        ImageUser *iuser,
                        GPUSamplerState sampler_state);
+GPUNodeLink *GPU_image_3d(GPUMaterial *mat,
+                          const char *path,
+                          int source,
+                          int columns,
+                          int rows,
+                          int slices,
+                          const char *grid_name,
+                          GPUSamplerState sampler_state);
+gpu::Texture *GPU_material_image_3d_ensure(GPUMaterialImage3D &image);
 void GPU_image_tiled(GPUMaterial *mat,
                      Image *ima,
                      ImageUser *iuser,
@@ -728,6 +812,22 @@ void GPU_material_output_displacement(GPUMaterial *material, GPUNodeLink *link);
 void GPU_material_output_thickness(GPUMaterial *material, GPUNodeLink *link);
 
 void GPU_material_add_output_link_aov(GPUMaterial *material, GPUNodeLink *link, int hash);
+enum class GPUFrameBufferStateType : uint8_t { Float = 0, Vector = 1 };
+struct GPUFrameBufferState {
+  std::string name;
+  GPUFrameBufferStateType type;
+  int writers;
+  int slot;
+  bool valid;
+  bool is_instance;
+};
+int GPU_material_frame_buffer_register(GPUMaterial *material,
+                                       StringRef name,
+                                       GPUFrameBufferStateType type,
+                                       bool is_write,
+                                       bool is_instance = false);
+Span<const GPUFrameBufferState> GPU_material_frame_buffers(const GPUMaterial *material);
+void GPU_material_frame_buffer_add_write(GPUMaterial *material, GPUNodeLink *link);
 
 void GPU_material_add_output_link_composite(GPUMaterial *material, GPUNodeLink *link);
 

@@ -41,6 +41,7 @@
 
 #include "DRW_render.hh"
 
+#include "draw_attributes.hh"
 #include "draw_cache_extract.hh"
 #include "draw_cache_inline.hh"
 #include "draw_subdivision.hh"
@@ -225,6 +226,10 @@ static void mesh_cd_calc_used_gpu_layers(const Object &object,
       }
 
       StringRef name = gpu_attr.name;
+      if (gpu_attr.type == CD_SHAPEKEY) {
+        drw_attributes_add_request(r_attributes, std::string(shape_key_cache_prefix) + gpu_attr.name);
+        continue;
+      }
       if (gpu_attr.type == CD_AUTO_FROM_NAME && name == ".geometry_curvature") {
         drw_attributes_add_request(r_attributes, name);
         continue;

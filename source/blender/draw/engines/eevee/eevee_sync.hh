@@ -84,7 +84,8 @@ class SyncModule {
 
   void sync_common(const ObjectHandle &ob_handle,
                    Span<Material *> materials,
-                   Span<GPUMaterial *> gpu_materials);
+                   Span<GPUMaterial *> gpu_materials,
+                   bool use_bounds = true);
 };
 
 struct HairParticleInfo {

@@ -12,7 +12,7 @@ namespace blender::gpu {
 class Texture;
 struct DLSSFeature;
 
-enum class DLSSQuality { Quality, Balanced, Performance, UltraPerformance };
+enum class DLSSQuality { Quality, Balanced, Performance, UltraPerformance, DLAA };
 
 struct DLSSFrame {
   Texture *color;          /* Linear HDR RGBA16F, render extent. */

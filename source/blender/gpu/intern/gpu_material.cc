@@ -205,11 +205,10 @@ GPUMaterialFromNodeTreeResult GPU_material_from_nodetree(
   if (instance_output_node_id != 0) {
     /* Keep the actual surface transparency for instance depth testing. */
     if (GPUNodeLink *position = mat->graph.outlink_displacement) {
-      GPU_link(mat,
-               "node_instance_output_displacement",
-               position,
-               GPU_shading_data(),
-               &mat->graph.outlink_displacement);
+      GPU_node_graph_link(mat->graph,
+                          "node_instance_output_displacement",
+                          {position, GPU_shading_data()},
+                          {&mat->graph.outlink_displacement});
     }
   }
 

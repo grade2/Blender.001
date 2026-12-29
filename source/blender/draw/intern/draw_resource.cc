@@ -8,12 +8,14 @@
 
 #include "BKE_action.hh"
 #include "BKE_duplilist.hh"
+#include "BKE_key.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_modifier.hh"
 #include "BLI_ghash.hh"
 #include "DEG_depsgraph_query.hh"
 #include "DNA_action_types.h"
 #include "DNA_armature_types.h"
+#include "DNA_key_types.h"
 #include "GPU_material.hh"
 
 #include "draw_handle.hh"
@@ -94,6 +96,18 @@ bool ObjectAttribute::sync(const draw::ObjectRef &ref,
 {
   /* This function mirrors `lookup_instance_property` in `cycles/blender/blender_object.cpp`. */
   hash_code = attr.hash_code;
+  if (attr.is_shape_key) {
+    Key *key = ref.object->type == OB_MESH ? BKE_key_from_object(ref.object) : nullptr;
+    const KeyBlock *block = key && key->type == KEY_RELATIVE ?
+                                BKE_keyblock_find_name(key, attr.name) :
+                                nullptr;
+    if (!block) {
+      return false;
+    }
+    data_x = data_y = data_z = block->curval;
+    data_w = 1.0f;
+    return true;
+  }
   if (attr.bone.output != GPUBoneOutput::None) {
     const Object *rig = bone_armature(ref, attr.bone.armature_uid);
     const bPoseChannel *channel = rig && rig->type == OB_ARMATURE && rig->pose ?

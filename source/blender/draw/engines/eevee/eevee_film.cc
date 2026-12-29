@@ -1033,6 +1033,12 @@ void Film::dlss_init(const int2 &output_extent)
   else if (quality_setting == SCE_EEVEE_DLSS_PERFORMANCE) {
     quality = gpu::DLSSQuality::Performance;
   }
+  else if (quality_setting == SCE_EEVEE_DLSS_ULTRA_PERFORMANCE) {
+    quality = gpu::DLSSQuality::UltraPerformance;
+  }
+  else if (quality_setting == SCE_EEVEE_DLSS_DLAA) {
+    quality = gpu::DLSSQuality::DLAA;
+  }
   const bool use_rr = scene.eevee.use_dlss_ray_reconstruction != 0;
   if (history->output_extent != output_extent || history->quality != quality_setting ||
       history->ray_reconstruction != use_rr)
@@ -1052,8 +1058,9 @@ void Film::dlss_init(const int2 &output_extent)
                                         gpu::dlss_rr_optimal_size(output_extent, quality, extent) :
                                     gpu::dlss_supported() &&
                                         gpu::dlss_optimal_size(output_extent, quality, extent);
-    if (!supported ||
-        math::reduce_min(extent) <= 0 || extent == output_extent ||
+    const bool native_resolution = quality == gpu::DLSSQuality::DLAA;
+    if (!supported || math::reduce_min(extent) <= 0 ||
+        (extent == output_extent) != native_resolution ||
         extent.x > output_extent.x || extent.y > output_extent.y)
     {
       fallback(use_rr ? "NGX Vulkan Ray Reconstruction or selected resolution is unavailable" :

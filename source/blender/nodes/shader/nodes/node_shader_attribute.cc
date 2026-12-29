@@ -6,6 +6,8 @@
  * \ingroup shdnodes
  */
 
+#include <bit>
+
 #include "node_shader_util.hh"
 
 #include "node_util.hh"
@@ -67,6 +69,32 @@ static int node_shader_gpu_attribute(GPUMaterial *mat,
   GPUNodeLink *cd_attr;
 
   switch (attr->type) {
+    case SHD_ATTRIBUTE_SHAPE_KEY: {
+      GPUNodeGraph &graph = GPU_material_node_graph(*mat);
+      if (out[0].hasoutput || out[1].hasoutput) {
+        GPUNodeLink *delta = attr->name[0] ? GPU_attribute(mat, CD_SHAPEKEY, attr->name) :
+                                            GPU_constant(float4(0.0f));
+        GPU_node_graph_link(graph,
+                            "node_attribute",
+                            {delta},
+                            {&out[0].link, &out[1].link, nullptr, nullptr});
+      }
+      if (out[2].hasoutput || out[3].hasoutput) {
+        GPU_material_flag_set(mat, GPU_MATFLAG_OBJECT_INFO);
+        uint32_t hash;
+        GPUNodeLink *slider = GPU_uniform_attribute(mat, attr->name, false, &hash, {}, true);
+        const float hash_bits = std::bit_cast<float>(hash);
+        GPU_node_graph_link(graph,
+                            "node_attribute_uniform",
+                            {slider, GPU_constant(hash_bits), GPU_kernel_globals(), GPU_shading_data()},
+                            {&cd_attr});
+        GPU_node_graph_link(graph,
+                            "node_attribute",
+                            {cd_attr},
+                            {nullptr, nullptr, &out[2].link, &out[3].link});
+      }
+      return true;
+    }
     case SHD_ATTRIBUTE_LIGHT: {
       if (!in[0].link) {
         /* Error: Attribute node is not linked to a light accumulation node. */

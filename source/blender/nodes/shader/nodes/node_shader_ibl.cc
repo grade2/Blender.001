@@ -30,25 +30,23 @@ template<bool Reflection> static void node_declare(NodeDeclarationBuilder &b)
 template<bool Reflection>
 static int node_gpu(GPUMaterial *mat, bNode *node, bNodeExecData *, GPUNodeStack *in, GPUNodeStack *out)
 {
-  if (!in[0].link) {
-    GPU_link(mat, "world_normals_get", GPU_shading_data(), &in[0].link);
+  GPUNodeGraph &graph = GPU_material_node_graph(*mat);
+  if (!in[0].link &&
+      !GPU_node_graph_link(graph, "world_normals_get", {GPU_shading_data()}, {&in[0].link}))
+  {
+    return false;
   }
   if constexpr (Reflection) {
     GPU_material_flag_set(mat, GPU_MATFLAG_IBL);
-    return GPU_stack_link(
-        mat, node, "node_ibl_reflection", in, out, GPU_kernel_globals(), GPU_shading_data());
+    return GPU_node_graph_stack_link(
+        graph, node, "node_ibl_reflection", in, out, {GPU_kernel_globals(), GPU_shading_data()});
   }
   if (out[0].hasoutput) {
     GPU_material_flag_set(mat, GPU_MATFLAG_IBL);
-    if (!GPU_link(mat,
-                  "node_ibl_diffuse",
-                  in[0].link,
-                  GPU_kernel_globals(),
-                  GPU_shading_data(),
-                  &out[0].link))
-    {
-      return false;
-    }
+    return GPU_node_graph_link(graph,
+                               "node_ibl_diffuse",
+                               {in[0].link, GPU_kernel_globals(), GPU_shading_data()},
+                               {&out[0].link});
   }
   return true;
 }

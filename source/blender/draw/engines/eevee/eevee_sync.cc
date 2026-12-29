@@ -166,7 +166,8 @@ void SyncModule::sync_alpha_blended_passes(const ObjectHandle &ob_handle,
 
 void SyncModule::sync_common(const ObjectHandle &ob_handle,
                              Span<Material *> materials,
-                             Span<GPUMaterial *> gpu_materials)
+                             Span<GPUMaterial *> gpu_materials,
+                             const bool use_bounds)
 {
   bool has_volume = false;
   bool is_alpha_blend = false;
@@ -215,8 +216,21 @@ void SyncModule::sync_common(const ObjectHandle &ob_handle,
     inst_.volume.object_sync(ob_handle);
   }
 
-  if (inflate_bounds != 0.0f) {
+  if (use_bounds && inflate_bounds != 0.0f) {
     inst_.manager->update_handle_bounds(ob_handle.res_handle, ob_handle, inflate_bounds);
+  }
+  else if (!use_bounds) {
+    if (const auto box = skinning.bounds(*ob_handle.object)) {
+      const float3 center = (box->min + box->max) * 0.5f;
+      const float3 half = (box->max - box->min) * 0.5f;
+      const float3 pad = (math::abs(center) + half + float3(1.0f)) * 1e-5f;
+      for (const int id : ob_handle.res_handle.id_range()) {
+        inst_.manager->bounds_buf.current()[id].sync(center, half + pad + float3(inflate_bounds));
+      }
+      static CLG_LogRef log = {"eevee.skinning"};
+      CLOG_DEBUG(&log, "posed bounds center %.4f %.4f %.4f half %.4f %.4f %.4f",
+                 center.x, center.y, center.z, half.x, half.y, half.z);
+    }
   }
 
   inst_.manager->extract_object_attributes(ob_handle.res_handle, ob_handle, gpu_materials);
@@ -338,7 +352,13 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
 
   const ArmatureModifierData *skin = BKE_object_gpu_skinning_modifier(
       *inst_.scene, *ob_ref.object, DEG_get_mode(inst_.depsgraph) == DAG_EVAL_RENDER);
-  ObjectHandle ob_handle = sync_object(ob_ref, inst_.manager->unique_handle(ob_ref));
+  /* Start unbounded until sync_common has the pose and material displacement margin.
+   * Overlays using CPU positions must keep their separate rest bounds. */
+  const bool use_bounds = skin == nullptr;
+  const ResourceHandleRange mesh_handle = use_bounds ?
+                                              inst_.manager->unique_handle(ob_ref) :
+                                              inst_.manager->resource_handle(ob_ref, 0.0f, false);
+  ObjectHandle ob_handle = sync_object(ob_ref, mesh_handle);
   auto surface_batch = [&](draw::Batch *source) {
     if (!skin) {
       return source;
@@ -485,7 +505,7 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
   if (!has_before) {
     draw_original();
   }
-  sync_common(ob_handle, synced_materials.as_span(), material_array.gpu_materials);
+  sync_common(ob_handle, synced_materials.as_span(), material_array.gpu_materials, use_bounds);
 
   if (instance_outputs.is_empty()) {
     return;

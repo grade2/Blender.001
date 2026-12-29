@@ -7,12 +7,18 @@
  */
 
 #include "BLI_array_utils.hh"
+#include "BLI_listbase.hh"
 #include "BLI_string.hh"
+
+#include "DNA_key_types.h"
 
 #include "BKE_attribute.hh"
 #include "BKE_attribute_legacy_convert.hh"
 #include "BKE_attribute_math.hh"
+#include "BKE_key.hh"
 #include "BKE_mesh.hh"
+#include "BKE_mesh_types.hh"
+#include "BKE_shape_key_delta.hh"
 
 #include "NOD_geometry_nodes_viewer_bundles.hh"
 
@@ -34,9 +40,14 @@ static GPUVertFormat attribute_vbo_format(const MeshRenderData &mr,
                                           const bke::AttrType type)
 {
   char attr_name[32], attr_safe_name[GPU_MAX_SAFE_ATTR_NAME];
-  GPU_vertformat_safe_attr_name(name, attr_safe_name);
-  /* Attributes use auto-name. */
-  SNPRINTF(attr_name, "a%s", attr_safe_name);
+  if (name.startswith(shape_key_cache_prefix)) {
+    GPU_vertformat_safe_attr_name(name.drop_prefix(1), attr_safe_name);
+    SNPRINTF(attr_name, "k%s", attr_safe_name);
+  }
+  else {
+    GPU_vertformat_safe_attr_name(name, attr_safe_name);
+    SNPRINTF(attr_name, "a%s", attr_safe_name);
+  }
 
   GPUVertFormat format = init_format_for_attribute(type, attr_name);
   GPU_vertformat_deinterleave(&format);
@@ -248,10 +259,46 @@ static gpu::VertBufPtr extract_attribute_data(const MeshRenderData &mr,
   return copy_to_corners_gpu(mr, cache, attr.domain, *src, format);
 }
 
+static gpu::VertBufPtr extract_shape_key(const MeshRenderData &mr,
+                                         const StringRef name,
+                                         const GPUVertFormat &format)
+{
+  gpu::VertBufPtr vbo = vbo_create(format, mr.corners_num);
+  MutableSpan<float3> deltas = vbo->data<float3>();
+  Key *key = mr.is_edit_mode || !mr.mesh ? nullptr : mr.mesh->key;
+  const KeyBlock *block = key && key->type == KEY_RELATIVE ?
+                              BKE_keyblock_find_name(key, std::string(name.drop_prefix(1)).c_str()) :
+                              nullptr;
+  const KeyBlock *relative = block && block->relative >= 0 ?
+                                 static_cast<const KeyBlock *>(BLI_findlink(&key->block, block->relative)) :
+                                 nullptr;
+  /* A constructive modifier may reorder vertices without changing their count. */
+  if (!relative || !block->data || !relative->data || block->totelem != relative->totelem ||
+      (!mr.orig_index_vert &&
+       (!mr.mesh->runtime->deformed_only || mr.verts_num != block->totelem)))
+  {
+    deltas.fill(float3(0.0f));
+    return vbo;
+  }
+  threading::parallel_for(deltas.index_range(), 4096, [&](const IndexRange range) {
+    for (const int corner : range) {
+      const int vert = mr.corner_verts[corner];
+      const int original = mr.orig_index_vert ? mr.orig_index_vert[vert] : vert;
+      deltas[corner] = IndexRange(block->totelem).contains(original) ?
+                           bke::shape_key_delta(*block, *relative, original) :
+                           float3(0.0f);
+    }
+  });
+  return vbo;
+}
+
 gpu::VertBufPtr extract_attribute(const MeshRenderData &mr,
                                   MeshBufferCache &cache,
                                   const StringRef name)
 {
+  if (name.startswith(shape_key_cache_prefix)) {
+    return extract_shape_key(mr, name, attribute_vbo_format(mr, name, bke::AttrType::Float3));
+  }
   if (name == ".geometry_curvature") {
     return curvature_attribute_gpu(mr, cache, attribute_vbo_format(mr, name, bke::AttrType::ColorFloat));
   }
@@ -317,7 +364,11 @@ gpu::VertBufPtr extract_attribute_subdiv(const MeshRenderData &mr,
    * corners. The compute shader only expects floats. */
   gpu::VertBufPtr coarse_vbo;
   bke::AttrType type;
-  if (name == ".geometry_curvature") {
+  if (name.startswith(shape_key_cache_prefix)) {
+    type = bke::AttrType::Float3;
+    coarse_vbo = extract_shape_key(mr, name, init_format_for_attribute(type, "data"));
+  }
+  else if (name == ".geometry_curvature") {
     type = bke::AttrType::ColorFloat;
     coarse_vbo = curvature_attribute_gpu(mr, cache, init_format_for_attribute(type, "data"));
   }

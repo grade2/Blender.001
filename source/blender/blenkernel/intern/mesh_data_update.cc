@@ -20,6 +20,7 @@
 #include "BLI_math_matrix_c.hh"
 #include "BLI_math_vector_types.hh"
 #include "BLI_span.hh"
+#include "BLI_listbase.hh"
 #include "BLI_task.hh"
 #include "BLI_utildefines.hh"
 #include "BLI_vector.hh"
@@ -34,12 +35,14 @@
 #include "BKE_mesh.hh"
 #include "BKE_mesh_iterators.hh"
 #include "BKE_mesh_runtime.hh"
+#include "BKE_mesh_types.hh"
 #include "BKE_mesh_wrapper.hh"
 #include "BKE_modifier.hh"
 #include "BKE_multires.hh"
 #include "BKE_object.hh"
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
+#include "BKE_shape_key_delta.hh"
 
 #include "BKE_shrinkwrap.hh"
 #include "DEG_depsgraph.hh"
@@ -301,6 +304,35 @@ static void mesh_eval_assign_key(GeometrySet &geometry, Key *key)
   }
 }
 
+bool use_gpu_shape_keys(const Object &object, const Mesh &mesh)
+{
+  /* Only defer the virtual shape modifier immediately before the sole armature.
+   * Split normal fans still require CPU surface reconstruction. */
+  const Key *key = mesh.key;
+  if (!key || key->type != KEY_RELATIVE || !key->refkey || key->totkey < 2 ||
+      (object.shapeflag & OB_SHAPE_LOCK) || (object.parent && object.partype == PARSKEL) ||
+      object.modifiers.first() != object.modifiers.last() || !mesh.faces_num ||
+      int64_t(mesh.faces_num) * 3 != mesh.corners_num ||
+      mesh.normals_domain() == MeshNormalDomain::Corner)
+  {
+    return false;
+  }
+  /* Bound the worst-case sparse storage to the minimum 128 MiB SSBO size. */
+  if (int64_t(mesh.verts_num) * key->totkey * 16 + int64_t(mesh.corners_num) * 12 >
+      120 * 1024 * 1024)
+  {
+    return false;
+  }
+  for (const KeyBlock &block : key->block) {
+    if (!block.data || block.totelem != mesh.verts_num || block.relative < 0 ||
+        block.relative >= key->totkey)
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
 static GeometrySet mesh_calc_modifiers(Depsgraph &depsgraph,
                                        const Scene &scene,
                                        Object &ob,
@@ -350,6 +382,7 @@ static GeometrySet mesh_calc_modifiers(Depsgraph &depsgraph,
   const ArmatureModifierData *gpu_armature =
       use_cache ? BKE_object_gpu_skinning_modifier(scene, ob, use_render) : nullptr;
   const ModifierData *gpu_modifier = gpu_armature ? &gpu_armature->modifier : nullptr;
+  const bool gpu_keys = gpu_armature && use_gpu_shape_keys(ob, mesh_input);
 
   /* Compute accumulated datamasks needed by each modifier. It helps to do
    * this fine grained so that for example vertex groups are preserved up to
@@ -375,7 +408,9 @@ static GeometrySet mesh_calc_modifiers(Depsgraph &depsgraph,
     for (; md; md = md->next, md_datamask = md_datamask->next) {
       const ModifierTypeInfo *mti = BKE_modifier_get_info(md->type);
 
-      if (md == gpu_modifier || !BKE_modifier_is_enabled(&scene, md, required_mode)) {
+      if (md == gpu_modifier || (gpu_keys && md->type == eModifierType_ShapeKey) ||
+          !BKE_modifier_is_enabled(&scene, md, required_mode))
+      {
         continue;
       }
 

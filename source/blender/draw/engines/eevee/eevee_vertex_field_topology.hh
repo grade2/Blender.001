@@ -10,33 +10,55 @@
 
 #include "BKE_attribute.hh"
 #include "BKE_mesh.hh"
+#include "GPU_index_buffer.hh"
+#include "GPU_storage_buffer.hh"
 
 namespace blender::eevee {
 
 /** Track point correspondence and choose one stable face-corner per point and material slot. */
 struct MaterialFrameBufferTopology {
+  struct Input {
+    gpu::IndexBufPtr owners;
+    std::unique_ptr<gpu::StorageBuf, decltype(&GPU_storagebuf_free)> buffer{nullptr,
+                                                                         GPU_storagebuf_free};
+    int64_t records = 0;
+    bool used = false;
+  };
+
+  /* Keep independent snapshots: RNA can edit through existing pointers, and position-only
+   * changes also bump the global mesh revision. Only these arrays determine the records. */
+  Array<int2> edges;
+  Array<int> corner_verts;
+  Array<int> face_offsets;
+  Array<int> materials;
+  const int points_num;
+  bool used = false;
+  Array<Input> inputs;
   uint64_t fingerprint = 14695981039346656037ull;
   Vector<Vector<int>> slot_point_corners;
   Vector<int2> adjacency;
   Vector<int> neighbors;
 
   MaterialFrameBufferTopology(const Mesh &mesh, const int material_slots)
-      : slot_point_corners(material_slots, Vector<int>(mesh.verts_num, -1))
+      : edges(mesh.edges()),
+        corner_verts(mesh.corner_verts()),
+        face_offsets(mesh.face_offsets()),
+        materials(material_indices(mesh)),
+        points_num(mesh.verts_num),
+        inputs(material_slots),
+        slot_point_corners(material_slots, Vector<int>(mesh.verts_num, -1))
   {
     const auto hash = [&](const int value) {
       fingerprint = (fingerprint ^ uint32_t(value)) * 1099511628211ull;
     };
 
     const OffsetIndices faces = mesh.faces();
-    const Span<int> corner_verts = mesh.corner_verts();
-    const VArray<int> material_indices = *mesh.attributes().lookup_or_default<int>(
-        "material_index", bke::AttrDomain::Face, 0);
     hash(mesh.verts_num);
     hash(mesh.faces_num);
     hash(mesh.corners_num);
     hash(mesh.edges_num);
     Vector<Vector<int>> point_neighbors(mesh.verts_num);
-    for (const int2 edge : mesh.edges()) {
+    for (const int2 edge : edges) {
       hash(edge.x);
       hash(edge.y);
       if (edge.x != edge.y) {
@@ -61,7 +83,7 @@ struct MaterialFrameBufferTopology {
       hash(point);
     }
     for (const int face : faces.index_range()) {
-      const int slot = std::clamp(material_indices[face], 0, material_slots - 1);
+      const int slot = materials.is_empty() ? 0 : std::clamp(materials[face], 0, material_slots - 1);
       hash(faces[face].size());
       hash(slot);
       for (const int corner : faces[face]) {
@@ -71,6 +93,20 @@ struct MaterialFrameBufferTopology {
         }
       }
     }
+  }
+
+  static VArraySpan<int> material_indices(const Mesh &mesh)
+  {
+    return VArraySpan<int>(*mesh.attributes().lookup<int>("material_index", bke::AttrDomain::Face));
+  }
+
+  bool matches(const Mesh &mesh, const int slots) const
+  {
+    return mesh.verts_num == points_num && slots == inputs.size() &&
+           mesh.face_offsets() == face_offsets.as_span() &&
+           mesh.corner_verts() == corner_verts.as_span() &&
+           mesh.edges().cast<int>() == edges.as_span().cast<int>() &&
+           material_indices(mesh) == materials.as_span();
   }
 };
 

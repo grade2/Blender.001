@@ -15,6 +15,7 @@
 #include "BKE_attribute.hh"
 #include "BKE_mesh_topology_state.hh"
 #include "BKE_modifier.hh"
+#include "BKE_shape_key_delta.hh"
 
 #include "CLG_log.h"
 
@@ -323,7 +324,7 @@ static void reuse_surface_buffers(const MeshRenderData &mr,
         aliases && old.stencil_uv == current->stencil_uv &&
             same_layers(current->layers.uv, old.layers.uv));
   reuse(VBOType::Tangents,
-        normals && aliases && !old.layers.tan_orco && !current->layers.tan_orco &&
+        !mr.mesh->key && normals && aliases && !old.layers.tan_orco && !current->layers.tan_orco &&
             same_layers(current->layers.tan, old.layers.tan));
   if (old.active_color == current->active_color && old.default_color == current->default_color) {
     for (const int i : current->attributes.index_range()) {
@@ -569,9 +570,16 @@ void mesh_buffer_cache_create_requested(TaskGraph & /*task_graph*/,
       case VBOType::UVs:
         created_vbos[i] = extract_uv_maps(mr, cache);
         break;
-      case VBOType::Tangents:
-        created_vbos[i] = extract_tangents(mr, cache, do_hq_normals);
+      case VBOType::Tangents: {
+        /* Deferred shapes leave the mesh positions at rest. MikkTSpace needs the mixed
+         * coordinates, but only for materials actually requesting tangents. */
+        const bool deferred = mr.mesh && mr.mesh->key && object.data == &mr.mesh->id &&
+                              bke::use_gpu_shape_keys(object, *mr.mesh) &&
+                              (BKE_object_gpu_skinning_modifier(scene, object, false) ||
+                               BKE_object_gpu_skinning_modifier(scene, object, true));
+        created_vbos[i] = extract_tangents(mr, cache, do_hq_normals, deferred ? &object : nullptr);
         break;
+      }
       case VBOType::SculptData:
         created_vbos[i] = extract_sculpt_data(mr);
         break;

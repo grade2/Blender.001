@@ -25,6 +25,9 @@ enum class AttrDomain : int8_t;
 
 namespace draw {
 
+/* Internal cache keys cannot collide with UTF-8 mesh attribute names. */
+inline constexpr char shape_key_cache_prefix[] = "\xff";
+
 struct DRW_MeshCDMask {
   VectorSet<std::string> uv;
   VectorSet<std::string> tan;

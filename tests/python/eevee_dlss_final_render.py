@@ -24,7 +24,7 @@ SKIP_SENTINEL = b'Pre-existing frame 3: Blender should not overwrite this file.\
 EVALUATION = re.compile(r'DLSS render evaluated (\d+)x(\d+) -> (\d+)x(\d+) \(frame (\d+), reset ([01])\)')
 
 
-def render_scene(directory):
+def render_scene(directory, dof, quality):
     import bpy
 
     # Factory startup supplies a camera, a cube and a light.
@@ -41,11 +41,15 @@ def render_scene(directory):
     render.image_settings.file_format = 'PNG'
     render.filepath = str(directory / 'frame_')
     scene.eevee.use_dlss_render = True
-    scene.eevee.dlss_render_quality = 'QUALITY'
+    scene.eevee.dlss_render_quality = quality
     scene.eevee.taa_render_samples = 4
 
     scene.frame_start, scene.frame_end, scene.frame_step = 1, 5, 1
     cube = bpy.data.objects['Cube']
+    if dof:
+        scene.camera.data.dof.use_dof = True
+        scene.camera.data.dof.focus_object = cube
+        scene.camera.data.dof.aperture_fstop = 0.8
     cube.location.x = -0.8
     cube.keyframe_insert(data_path='location', index=0, frame=1)
     cube.location.x = 0.8
@@ -62,7 +66,7 @@ def render_scene(directory):
         raise RuntimeError('EEVEE still render did not finish')
 
 
-def check_evidence(directory, log):
+def check_evidence(directory, log, quality):
     evaluations = [tuple(map(int, match.groups())) for match in EVALUATION.finditer(log)]
     observed = [(frame, reset) for _, _, _, _, frame, reset in evaluations]
     expected = [(1, 1), (2, 0), (4, 1), (5, 0), (STILL_FRAME, 1)]
@@ -72,7 +76,12 @@ def check_evidence(directory, log):
             'An empty list can indicate unavailable NGX or an EEVEE fallback.'
         )
     for width, height, out_width, out_height, frame, _ in evaluations:
-        if (out_width, out_height) != EXTENT or not (0 < width < out_width and 0 < height < out_height):
+        valid = 0 < width < out_width and 0 < height < out_height
+        if quality == 'DLAA':
+            valid = (width, height) == EXTENT
+        elif quality == 'ULTRA_PERFORMANCE':
+            valid = abs(width * 3 - out_width) <= 3 and abs(height * 3 - out_height) <= 3
+        if (out_width, out_height) != EXTENT or not valid:
             raise RuntimeError(f'Bad DLSS extent on frame {frame}: {width}x{height} -> {out_width}x{out_height}')
 
     if (directory / SKIPPED_FILE).read_bytes() != SKIP_SENTINEL:
@@ -93,6 +102,9 @@ def main():
     parser.add_argument('--blender', type=Path, required=True, help='Path to NGX-enabled Blender')
     parser.add_argument('--output-dir', type=Path, required=True, help='New directory for PNGs and Blender log')
     parser.add_argument('--timeout', type=float, default=300, help='Blender timeout in seconds')
+    parser.add_argument('--dof', action='store_true')
+    parser.add_argument('--quality', default='QUALITY',
+                        choices=('DLAA', 'QUALITY', 'BALANCED', 'PERFORMANCE', 'ULTRA_PERFORMANCE'))
     args = parser.parse_args()
     blender = args.blender.resolve(strict=True)
     directory = args.output_dir.resolve()
@@ -102,19 +114,19 @@ def main():
         str(blender), '--background', '--factory-startup', '--gpu-backend', 'vulkan',
         '--debug-gpu-backend-no-fallback', '--log', 'eevee', '--log-level', 'debug',
         '--python-exit-code', '1', '--python', str(Path(__file__).resolve()),
-        '--', '--render-worker', str(directory),
+        '--', '--render-worker', str(directory), str(int(args.dof)), args.quality,
     ]
     try:
         with log_path.open('wb') as log_file:
             subprocess.run(command, stdout=log_file, stderr=subprocess.STDOUT, timeout=args.timeout, check=True)
-        check_evidence(directory, log_path.read_text(encoding='utf-8', errors='replace'))
+        check_evidence(directory, log_path.read_text(encoding='utf-8', errors='replace'), args.quality)
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         raise SystemExit(f'{error}\nBlender log: {log_path}') from error
     print(f'Blender log and PNGs: {directory}')
 
 
 if __name__ == '__main__':
-    if sys.argv[-2:-1] == ['--render-worker']:
-        render_scene(Path(sys.argv[-1]))
+    if sys.argv[-4:-3] == ['--render-worker']:
+        render_scene(Path(sys.argv[-3]), sys.argv[-2] == '1', sys.argv[-1])
     else:
         main()

@@ -978,6 +978,10 @@ endif()
 
 if(WITH_GPU_RENDER_TESTS)
   add_blender_test(
+    eevee_shape_key
+    --python ${CMAKE_CURRENT_LIST_DIR}/eevee_shape_key.py
+  )
+  add_blender_test(
     eevee_realtime_sky
     --python ${CMAKE_CURRENT_LIST_DIR}/eevee_realtime_sky.py
   )

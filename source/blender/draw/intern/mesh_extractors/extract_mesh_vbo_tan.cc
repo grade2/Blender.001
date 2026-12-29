@@ -15,11 +15,13 @@
 #include "BKE_attribute.hh"
 #include "BKE_editmesh.hh"
 #include "BKE_editmesh_tangent.hh"
+#include "BKE_key.hh"
 #include "BKE_mesh.hh"
 #include "BKE_mesh_tangent.hh"
 
 #include "extract_mesh.hh"
 
+#include "draw_shape_tangent.hh"
 #include "draw_subdivision.hh"
 
 namespace blender::draw {
@@ -27,7 +29,8 @@ namespace blender::draw {
 static Array<Array<float4>> extract_tan_init_common(const MeshRenderData &mr,
                                                     const MeshBatchCache &cache,
                                                     GPUVertFormat *format,
-                                                    gpu::VertAttrType gpu_attr_type)
+                                                    gpu::VertAttrType gpu_attr_type,
+                                                    Object *shape_object = nullptr)
 {
   GPU_vertformat_deinterleave(format);
 
@@ -36,6 +39,34 @@ static Array<Array<float4>> extract_tan_init_common(const MeshRenderData &mr,
 
   const StringRef active_name = mr.mesh->active_uv_map_name();
   const StringRef default_name = mr.mesh->default_uv_map_name();
+
+  Array<float3> mixed, mixed_faces, mixed_verts;
+  Span<float3> positions = mr.vert_positions;
+  Span<float3> face_normals = mr.face_normals;
+  Span<float3> corner_normals = mr.corner_normals;
+  Span<float3> vert_normals;
+  const bool gpu_tangent = shape_object && !use_orco_tan && tan_layers.size() == 1 &&
+                           shape_tangent_supported(*mr.mesh, tan_layers.as_span().first());
+  if (shape_object && !gpu_tangent) {
+    mixed.reinitialize(mr.verts_num);
+    if (BKE_key_evaluate_object_ex(shape_object, nullptr, reinterpret_cast<float *>(mixed.data()),
+                                   mixed.size() * sizeof(float3), std::nullopt, nullptr))
+    {
+      positions = mixed;
+      mixed_faces.reinitialize(mr.faces_num);
+      mixed_verts.reinitialize(mr.verts_num);
+      bke::mesh::normals_calc_faces(positions, mr.faces, mr.corner_verts, mixed_faces);
+      bke::mesh::normals_calc_verts(positions, mr.faces, mr.corner_verts,
+                                    mr.mesh->vert_to_face_map(), mixed_faces, mixed_verts);
+      face_normals = mixed_faces;
+      /* Rest corner normals would override the mixed face and vertex normals. */
+      corner_normals = {};
+      vert_normals = mixed_verts;
+    }
+  }
+  if (vert_normals.is_empty() && mr.extract_type != MeshExtractType::BMesh) {
+    vert_normals = mr.mesh->vert_normals();
+  }
 
   /* FIXME(#91838): This is to avoid a crash when orco tangent was requested but there are valid
    * uv layers. It would be better to fix the root cause. */
@@ -66,15 +97,15 @@ static Array<Array<float4>> extract_tan_init_common(const MeshRenderData &mr,
         BKE_mesh_orco_verts_transform(const_cast<Mesh *>(mr.mesh), orco_allocated, false);
         orco = orco_allocated;
       }
-      tangents = bke::mesh::calc_orco_tangents(mr.vert_positions,
+      tangents = bke::mesh::calc_orco_tangents(positions,
                                                mr.faces,
                                                mr.corner_verts,
                                                mr.mesh->corner_tris(),
                                                mr.mesh->corner_tri_faces(),
                                                mr.sharp_faces,
-                                               mr.mesh->vert_normals(),
-                                               mr.face_normals,
-                                               mr.corner_normals,
+                                               vert_normals,
+                                               face_normals,
+                                               corner_normals,
                                                orco);
     }
 
@@ -96,6 +127,9 @@ static Array<Array<float4>> extract_tan_init_common(const MeshRenderData &mr,
       /* Tangent layer name. */
       SNPRINTF(attr_name, "t%s", attr_safe_name);
       GPU_vertformat_attr_add(format, attr_name, gpu_attr_type);
+      if (gpu_tangent) {
+        GPU_vertformat_alias_add(format, shape_tangent_alias);
+      }
       /* Active render layer name. */
       if (name == default_name) {
         GPU_vertformat_alias_add(format, "t");
@@ -127,15 +161,15 @@ static Array<Array<float4>> extract_tan_init_common(const MeshRenderData &mr,
       uv_maps[i] = *attributes.lookup<float2>(uv_names[i], bke::AttrDomain::Corner);
       uv_map_spans[i] = uv_maps[i];
     }
-    results = bke::mesh::calc_uv_tangents(mr.vert_positions,
+    results = bke::mesh::calc_uv_tangents(positions,
                                           mr.faces,
                                           mr.corner_verts,
                                           mr.mesh->corner_tris(),
                                           mr.mesh->corner_tri_faces(),
                                           mr.sharp_faces,
-                                          mr.mesh->vert_normals(),
-                                          mr.face_normals,
-                                          mr.corner_normals,
+                                          vert_normals,
+                                          face_normals,
+                                          corner_normals,
                                           uv_map_spans);
   }
 
@@ -148,13 +182,15 @@ static Array<Array<float4>> extract_tan_init_common(const MeshRenderData &mr,
 
 gpu::VertBufPtr extract_tangents(const MeshRenderData &mr,
                                  const MeshBatchCache &cache,
-                                 const bool use_hq)
+                                 const bool use_hq,
+                                 Object *shape_object)
 {
   gpu::VertAttrType gpu_attr_type = use_hq ? gpu::VertAttrType::SNORM_16_16_16_16 :
                                              gpu::VertAttrType::SNORM_10_10_10_2;
 
   GPUVertFormat format = {0};
-  const Array<Array<float4>> tangents = extract_tan_init_common(mr, cache, &format, gpu_attr_type);
+  const Array<Array<float4>> tangents = extract_tan_init_common(
+      mr, cache, &format, gpu_attr_type, shape_object);
 
   gpu::VertBufPtr vbo = gpu::VertBufPtr(GPU_vertbuf_create_with_format(format));
   GPU_vertbuf_data_alloc(*vbo, mr.corners_num);

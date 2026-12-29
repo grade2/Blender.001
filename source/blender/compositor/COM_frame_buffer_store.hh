@@ -47,7 +47,7 @@ class FrameBufferStore {
   FrameBufferWriteStatus write(StringRef view,
                                FrameBufferScope scope,
                                StringRef name,
-                               Result &result);
+                               const Result &result);
 };
 
 }  // namespace blender::compositor

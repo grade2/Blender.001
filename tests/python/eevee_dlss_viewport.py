@@ -28,7 +28,7 @@ def evaluations(log_path, ray_reconstruction):
             if match[0].startswith(marker)]
 
 
-def viewport_worker(log_path, ray_reconstruction):
+def viewport_worker(log_path, ray_reconstruction, dof):
     import bpy
 
     window = bpy.context.window
@@ -53,6 +53,11 @@ def viewport_worker(log_path, ray_reconstruction):
             scene.eevee.dlss_viewport_quality = 'QUALITY'
             scene.eevee.use_dlss_render = False
             scene.eevee.use_dlss_viewport = True
+            if dof:
+                space.overlay.show_overlays = False
+                scene.camera.data.dof.use_dof = True
+                scene.camera.data.dof.focus_distance = 1.0
+                scene.camera.data.dof.aperture_fstop = 0.7
             if ray_reconstruction:
                 scene.eevee.use_dlss_ray_reconstruction = True
             scene.frame_set(INITIAL)
@@ -68,6 +73,8 @@ def viewport_worker(log_path, ray_reconstruction):
         elif any(sample[4] == stage for sample in evaluations(log_path, ray_reconstruction)):
             if stage == INITIAL:
                 scene.camera.location.x += 0.25
+                if dof:
+                    scene.camera.data.dof.focus_object = bpy.data.objects['Cube']
                 scene.frame_set(MOVED)
                 stage = MOVED
             elif stage == MOVED:
@@ -120,6 +127,7 @@ def main():
     parser.add_argument('--output-dir', type=Path, required=True, help='New directory for Blender logs')
     parser.add_argument('--timeout', type=float, default=180, help='Blender timeout in seconds')
     parser.add_argument('--ray-reconstruction', action='store_true')
+    parser.add_argument('--dof', action='store_true')
     args = parser.parse_args()
     blender = args.blender.resolve(strict=True)
     directory = args.output_dir.resolve()
@@ -131,7 +139,7 @@ def main():
         '--gpu-backend', 'vulkan', '--debug-gpu-backend-no-fallback',
         '--log', 'eevee', '--log-level', 'debug', '--log-file', str(log_path),
         '--python-exit-code', '1', '--python', str(Path(__file__).resolve()),
-        '--', '--viewport-worker', str(log_path), str(int(args.ray_reconstruction)),
+        '--', '--viewport-worker', str(log_path), str(int(args.ray_reconstruction)), str(int(args.dof)),
     ]
     try:
         with worker_log_path.open('wb') as worker_log:
@@ -148,7 +156,7 @@ def main():
 
 
 if __name__ == '__main__':
-    if sys.argv[-3:-2] == ['--viewport-worker']:
-        viewport_worker(Path(sys.argv[-2]), sys.argv[-1] == '1')
+    if sys.argv[-4:-3] == ['--viewport-worker']:
+        viewport_worker(Path(sys.argv[-3]), sys.argv[-2] == '1', sys.argv[-1] == '1')
     else:
         main()

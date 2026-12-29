@@ -512,6 +512,7 @@ enum eNodeShader_AttributeType : short {
   SHD_ATTRIBUTE_INSTANCER = 2,
   SHD_ATTRIBUTE_VIEW_LAYER = 3,
   SHD_ATTRIBUTE_LIGHT = 4,
+  SHD_ATTRIBUTE_SHAPE_KEY = 5,
 };
 
 /* toon modes */

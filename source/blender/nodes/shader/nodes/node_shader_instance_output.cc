@@ -7,6 +7,7 @@
  */
 
 #include "node_shader_util.hh"
+#include "node_util.hh"
 
 namespace blender::nodes::node_shader_instance_output_cc {
 
@@ -41,7 +42,9 @@ static bool input_insert_link(bke::NodeInsertLinkParams &params)
 static int input_gpu(GPUMaterial *mat, bNode *, bNodeExecData *, GPUNodeStack *, GPUNodeStack *out)
 {
   /* Count links are replaced by the shader inliner. */
-  return !out[0].hasoutput || GPU_link(mat, "node_instance_output_index", &out[0].link);
+  return !out[0].hasoutput ||
+         GPU_node_graph_link(
+             GPU_material_node_graph(*mat), "node_instance_output_index", {}, {&out[0].link});
 }
 
 }  // namespace blender::nodes::node_shader_instance_output_cc

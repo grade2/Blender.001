@@ -202,6 +202,8 @@ static NVSDK_NGX_PerfQuality_Value ngx_quality(DLSSQuality quality)
       return NVSDK_NGX_PerfQuality_Value_MaxPerf;
     case DLSSQuality::UltraPerformance:
       return NVSDK_NGX_PerfQuality_Value_UltraPerformance;
+    case DLSSQuality::DLAA:
+      return NVSDK_NGX_PerfQuality_Value_DLAA;
   }
   BLI_assert_unreachable();
   return NVSDK_NGX_PerfQuality_Value_MaxQuality;

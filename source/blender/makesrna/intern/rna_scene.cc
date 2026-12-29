@@ -8705,9 +8705,15 @@ static void rna_def_scene_eevee(BlenderRNA *brna)
   };
 
   static const EnumPropertyItem dlss_quality_items[] = {
+      {SCE_EEVEE_DLSS_DLAA, "DLAA", 0, "DLAA", "Apply anti-aliasing at native resolution"},
       {SCE_EEVEE_DLSS_QUALITY, "QUALITY", 0, "Quality", "Prioritize image quality"},
       {SCE_EEVEE_DLSS_BALANCED, "BALANCED", 0, "Balanced", "Balance image quality and performance"},
       {SCE_EEVEE_DLSS_PERFORMANCE, "PERFORMANCE", 0, "Performance", "Prioritize performance"},
+      {SCE_EEVEE_DLSS_ULTRA_PERFORMANCE,
+       "ULTRA_PERFORMANCE",
+       0,
+       "Ultra Performance",
+       "Maximize performance at the lowest internal resolution"},
   };
 
   static const EnumPropertyItem transparency_noise_items[] = {

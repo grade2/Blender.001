@@ -8,15 +8,19 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "BLI_map.hh"
 #include "GPU_capabilities.hh"
 #include "GPU_compute.hh"
 #include "GPU_state.hh"
 #include "GPU_vertex_field.hh"
 #include "eevee_instance.hh"
+#include "eevee_vertex_field_topology.hh"
 
 namespace blender::eevee {
 
 static constexpr int max_partial_groups = 1024;
+
+MaterialFrameBuffer::MaterialFrameBuffer() = default;
 
 MaterialFrameBuffer::~MaterialFrameBuffer()
 {
@@ -46,6 +50,21 @@ void MaterialFrameBuffer::begin_frame(const int frame)
 
 void MaterialFrameBuffer::begin_sync()
 {
+  topologies_.remove_if([](auto item) {
+    MaterialFrameBufferTopology &topology = *item.value;
+    if (!topology.used) {
+      return true;
+    }
+    topology.used = false;
+    for (auto &input : topology.inputs) {
+      if (!input.used) {
+        input.buffer.reset();
+        input.owners.reset();
+      }
+      input.used = false;
+    }
+    return false;
+  });
   for (gpu::StorageBuf *buffer : point_buffers_) {
     GPU_storagebuf_free(buffer);
   }
@@ -55,6 +74,18 @@ void MaterialFrameBuffer::begin_sync()
   zones_.clear();
   zones_evaluated_ = false;
   evaluated_ = false;
+}
+
+MaterialFrameBufferTopology &MaterialFrameBuffer::topology_for(const uint32_t object_uid,
+                                                              const Mesh &mesh,
+                                                              const int slots)
+{
+  auto &entry = topologies_.lookup_or_add_default(object_uid);
+  if (!entry || !entry->matches(mesh, slots)) {
+    entry = std::make_unique<MaterialFrameBufferTopology>(mesh, slots);
+  }
+  entry->used = true;
+  return *entry;
 }
 
 void MaterialFrameBuffer::ensure_empty_buffers()
@@ -87,6 +118,21 @@ static Vector<int> merge_instance_fields(Span<InstanceFieldBinding *> consumers,
                                          bool &current)
 {
   Vector<int> mapping;
+  if (consumers.is_empty()) {
+    return mapping;
+  }
+  Map<StringRef, int> float_sources;
+  Map<StringRef, int> vector_sources;
+  for (const GPUFrameBufferState &state : states) {
+    if (state.is_instance || !state.valid || state.writers != 1) {
+      continue;
+    }
+    Map<StringRef, int> &sources = state.type == GPUFrameBufferStateType::Float ? float_sources :
+                                                                           vector_sources;
+    if (!sources.contains(state.name)) {
+      sources.add_new(state.name, state.slot);
+    }
+  }
   for (InstanceFieldBinding *zone : consumers) {
     const auto reads = GPU_material_frame_buffers(zone->material);
     const auto needs = GPU_vertex_field_usage(zone->material);
@@ -96,13 +142,10 @@ static Vector<int> merge_instance_fields(Span<InstanceFieldBinding *> consumers,
         mapping.append(-1);
         continue;
       }
-      int source = -1;
-      for (const GPUFrameBufferState &state : states) {
-        if (state.is_instance || !read.valid || !state.valid || state.type != read.type || state.name != read.name ||
-            state.writers != 1) {
-          continue;
-        }
-        source = state.slot;
+      const Map<StringRef, int> &sources = read.type == GPUFrameBufferStateType::Float ? float_sources :
+                                                                                           vector_sources;
+      const int source = read.valid ? sources.lookup_default(read.name, -1) : -1;
+      if (source != -1) {
         const GPUVertexFieldUsage &request = needs[read.slot];
         GPUVertexFieldUsage &merged = usage[source];
         merged.current_points |= request.current_points;
@@ -110,7 +153,6 @@ static Vector<int> merge_instance_fields(Span<InstanceFieldBinding *> consumers,
         merged.previous_points |= request.previous_points;
         merged.previous_statistics |= request.previous_statistics;
         current |= request.current_points || request.current_statistics;
-        break;
       }
       mapping.append(source);
     }
@@ -123,12 +165,8 @@ void MaterialFrameBuffer::draw(draw::PassMain::Sub &pass,
                                draw::Batch &geometry,
                                const draw::ResourceHandleRange handle,
                                const MaterialFrameBufferKey &key,
-                               const int points_num,
+                               MaterialFrameBufferTopology *topology,
                                const Span<int> corner_verts,
-                               const Span<int> point_corners,
-                               const int corners_num,
-                               const Span<int2> adjacency,
-                               const Span<int> neighbors,
                                const Span<InstanceFieldBinding *> consumers)
 {
   gpu::Shader *shader = GPU_material_flag_get(material, GPU_MATFLAG_FRAME_BUFFER) ?
@@ -150,20 +188,25 @@ void MaterialFrameBuffer::draw(draw::PassMain::Sub &pass,
   }
   const Vector<int> mapping = merge_instance_fields(consumers, states, usage.as_mutable_span(), current);
   int2 config(0);
+  const int points_num = topology ? topology->points_num : 0;
+  const int corners_num = int(corner_verts.size());
   const int64_t state_records = int64_t(points_num) * states.size();
+  const bool previous = history_ && std::any_of(usage.begin(), usage.end(), [](const auto &field) {
+    return field.previous_points;
+  });
+  /* Keep all mutable records before the immutable mesh data. Offsets are in float4s. */
   const int64_t meta_base = 3;
-  const int64_t previous_base = meta_base + states.size();
-  const int64_t corner_base = previous_base + state_records;
+  const int64_t mapping_base = meta_base + states.size();
+  const int64_t statistics_base = mapping_base + mapping.size();
+  const int64_t previous_base = statistics_base + states.size();
+  const int64_t current_base = previous_base + (previous ? state_records : 0);
+  const int64_t current_stats = current_base + state_records;
+  const int64_t corner_base = current ? current_stats + states.size() : current_base;
   const int64_t adjacency_base = corner_base + corners_num;
   const int64_t neighbor_base = adjacency_base + points_num;
-  const int64_t statistics_base = neighbor_base + neighbors.size();
-  const int64_t current_base = statistics_base + states.size();
-  const int64_t current_stats = current_base + state_records;
-  const int64_t mapping_base = current ? current_stats + states.size() : current_base;
-  const int64_t records_num = mapping_base + mapping.size();
+  const int64_t records_num = neighbor_base + (topology ? topology->neighbors.size() : 0);
   if ((history_ || current || !consumers.is_empty()) && points_num > 0 && corners_num > 0 &&
-      corner_verts.size() == corners_num && point_corners.size() == points_num &&
-      adjacency.size() == points_num && records_num <= INT_MAX &&
+      topology->adjacency.size() == points_num && records_num <= INT_MAX &&
       uint64_t(records_num) * sizeof(float4) <= GPU_max_storage_buffer_size() &&
       uint64_t(state_records) * sizeof(float4) <= GPU_max_storage_buffer_size())
   {
@@ -171,7 +214,12 @@ void MaterialFrameBuffer::draw(draw::PassMain::Sub &pass,
     const auto record = [&](int x, int y = 0, int z = 0, int w = 0) {
       return float4(bits(x), bits(y), bits(z), bits(w));
     };
-    Vector<float4> packed(records_num, float4(0.0f));
+    auto &cached = topology->inputs[key.material_slot];
+    cached.used = true;
+    /* A fixed topology has a fixed suffix size, even when the node graph changes. */
+    const bool reuse = cached.buffer && cached.records == records_num &&
+                       corner_base <= UINT_MAX / sizeof(float4);
+    Vector<float4> packed(reuse ? corner_base : records_num, float4(0.0f));
     for (const int64_t i : mapping.index_range()) {
       packed[mapping_base + i] = record(mapping[i]);
     }
@@ -182,8 +230,9 @@ void MaterialFrameBuffer::draw(draw::PassMain::Sub &pass,
     Vector<int> levels;
     int last_level = -1;
     packed[0] = record(points_num, corners_num, int(states.size()), current ? int(current_base) : 0);
-    packed[1] = record(int(meta_base), int(previous_base), int(corner_base), int(adjacency_base));
-    packed[2] = record(int(neighbor_base), int(neighbors.size()), int(statistics_base),
+    packed[1] = record(int(meta_base), previous ? int(previous_base) : 0,
+                       int(corner_base), int(adjacency_base));
+    packed[2] = record(int(neighbor_base), int(topology->neighbors.size()), int(statistics_base),
                        current ? int(current_stats) : 0);
     for (const GPUFrameBufferState &state : states) {
       MaterialFrameBufferKey state_key = key;
@@ -206,38 +255,62 @@ void MaterialFrameBuffer::draw(draw::PassMain::Sub &pass,
         }
       }
       if (history_ && state.valid && (field.previous_points || field.previous_statistics)) {
-        const MaterialFrameBufferSnapshot *previous = history_->previous(state_key);
-        if (previous) {
-          if (field.previous_points && previous->points.size() == points_num) {
+        const MaterialFrameBufferSnapshot *snapshot = history_->previous(state_key);
+        if (snapshot) {
+          if (field.previous_points && snapshot->points.size() == points_num) {
             packed.as_mutable_span()
                 .slice(previous_base + int64_t(state.slot) * points_num, points_num)
-                .copy_from(previous->points.as_span());
+                .copy_from(snapshot->points.as_span());
           }
-          packed[statistics_base + state.slot] = float4(previous->statistics,
-                                                       bits(previous->valid_count));
+          packed[statistics_base + state.slot] = float4(snapshot->statistics,
+                                                       bits(snapshot->valid_count));
         }
       }
     }
-    for (const int corner : corner_verts.index_range()) {
-      const int point = corner_verts[corner];
-      packed[corner_base + corner] = record(point, point_corners[point] == corner);
+    if (reuse) {
+      /* GPU_storagebuf_update uploads the full allocation on some backends. */
+      const auto prefix = gpu::VertBuf::from_span(packed.as_span());
+      GPU_memory_barrier(GPU_BARRIER_BUFFER_UPDATE);
+      GPU_storagebuf_copy_sub_from_vertbuf(
+          cached.buffer.get(), prefix.get(), 0, 0, uint(packed.size() * sizeof(float4)));
     }
-    for (const int point : adjacency.index_range()) {
-      packed[adjacency_base + point] = record(adjacency[point].x, adjacency[point].y);
+    else {
+      const Span<int> point_corners = topology->slot_point_corners[key.material_slot];
+      const Span<int2> adjacency = topology->adjacency;
+      const Span<int> neighbors = topology->neighbors;
+      for (const int corner : corner_verts.index_range()) {
+        const int point = corner_verts[corner];
+        packed[corner_base + corner] = record(point, point_corners[point] == corner);
+      }
+      for (const int point : adjacency.index_range()) {
+        packed[adjacency_base + point] = record(adjacency[point].x, adjacency[point].y);
+      }
+      for (const int64_t i : neighbors.index_range()) {
+        packed[neighbor_base + i] = record(neighbors[i]);
+      }
+      cached.buffer.reset(GPU_storagebuf_create_ex(
+          packed.size() * sizeof(float4), packed.data(), GPU_USAGE_DYNAMIC, "EEVEE Vertex Fields"));
+      cached.records = records_num;
     }
-    for (const int64_t i : neighbors.index_range()) {
-      packed[neighbor_base + i] = record(neighbors[i]);
-    }
-    input = GPU_storagebuf_create_ex(
-        packed.size() * sizeof(float4), packed.data(), current ? GPU_USAGE_DYNAMIC : GPU_USAGE_STATIC,
-        "EEVEE Vertex Fields");
-    point_buffers_.append(input);
+    input = cached.buffer.get();
     for (InstanceFieldBinding *zone : consumers) {
       zone->buffer = input;
       zone->mapping.x += int(mapping_base);
     }
     config = int2(corners_num, int(states.size()));
     if (last_level >= 0 && (current || history_size > 0)) {
+      /* Keep original corner IDs for attribute fetches and write exactly once per point
+       * owned by this material. The output is cleared for all other points. */
+      if (!cached.owners) {
+        GPUIndexBufBuilder builder;
+        GPU_indexbuf_init(&builder, GPU_PRIM_POINTS, points_num, corners_num);
+        for (const int corner : topology->slot_point_corners[key.material_slot]) {
+          if (corner >= 0) {
+            GPU_indexbuf_add_point_vert(&builder, corner);
+          }
+        }
+        cached.owners.reset(GPU_indexbuf_build(&builder));
+      }
       if (!partial_) {
         partial_ = GPU_storagebuf_create_ex(max_partial_groups * sizeof(float4), nullptr,
                                             GPU_USAGE_DYNAMIC, "Vertex Field Partials");
@@ -255,7 +328,7 @@ void MaterialFrameBuffer::draw(draw::PassMain::Sub &pass,
       targets_.append({std::move(keys), std::move(levels), std::move(usage), last_level,
                        current ? int(current_base) : 0, current ? int(current_stats) : 0,
                        std::move(history_offsets), history_size, history_data, points_num, corners_num,
-                       material, &geometry, handle, input, output});
+                       cached.owners.get(), material, &geometry, handle, input, output});
     }
   }
   if (!source) {
@@ -318,11 +391,11 @@ void MaterialFrameBuffer::bind_normals(draw::PassMain::Sub &pass,
   }
 }
 
-static gpu::Batch *corner_point_batch(draw::Batch &geometry)
+static gpu::Batch *corner_point_batch(draw::Batch &geometry, gpu::IndexBuf *indices = nullptr)
 {
   /* VBOs are populated after sync. Borrow them without the triangle index buffer. */
   gpu::Batch *source = geometry.gpu_batch();
-  gpu::Batch *batch = GPU_batch_create(GPU_PRIM_POINTS, source->verts[0], nullptr);
+  gpu::Batch *batch = GPU_batch_create(GPU_PRIM_POINTS, source->verts[0], indices);
   for (int i = 1; i < GPU_BATCH_VBO_MAX_LEN; i++) {
     if (source->verts[i]) {
       GPU_batch_vertbuf_add(batch, source->verts[i], false);
@@ -513,7 +586,7 @@ void MaterialFrameBuffer::evaluate_normals(Instance &inst, draw::View &view)
 void MaterialFrameBuffer::evaluate_level(Instance &inst, draw::View &view, Target &target,
                                          const int level)
 {
-  gpu::Batch *batch = corner_point_batch(*target.geometry);
+  gpu::Batch *batch = corner_point_batch(*target.geometry, target.owners);
   draw::PassSimple evaluate_ps("Material Frame Buffer Vertices");
   evaluate_ps.init();
   evaluate_ps.state_set(DRW_STATE_NO_DRAW);
@@ -555,7 +628,7 @@ void MaterialFrameBuffer::evaluate_level(Instance &inst, draw::View &view, Targe
   evaluate_ps.push_constant("matbuf_config", config);
   evaluate_ps.push_constant("matbuf_evaluate", level + 1);
   draw::Batch point_batch(batch, false);
-  evaluate_ps.draw(&point_batch, 1, target.corners_num, 0, target.handle);
+  evaluate_ps.draw(&point_batch, 1, target.owners->index_len_get(), 0, target.handle);
   inst.manager->submit(evaluate_ps, view);
   GPU_batch_discard(batch);
   GPU_memory_barrier(GPU_BARRIER_SHADER_STORAGE);

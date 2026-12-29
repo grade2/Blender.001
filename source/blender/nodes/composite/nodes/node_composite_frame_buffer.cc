@@ -117,7 +117,7 @@ class SetFrameBufferOperation : public NodeOperation {
 
   void execute() override
   {
-    Result &input = this->get_input("Value"_ustr);
+    const Result &input = this->get_input("Value"_ustr);
     if (this->is_result_needed("Value"_ustr)) {
       Result &output = this->get_result("Value"_ustr);
       output.set_precision(input.precision());
@@ -186,14 +186,14 @@ class ReadFrameBufferOperation : public NodeOperation {
       conversion.execute();
       Result &converted = conversion.get_result();
       output.share_data(converted);
-      converted.release();
+      converted.reset();
     }
     else {
       output.allocate_invalid();
       this->add_warning(NodeWarningType::Warning,
                         "Frame buffer data cannot be converted to this type");
     }
-    stored.free();
+    stored.reset();
   }
 };
 
