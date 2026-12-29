@@ -9,6 +9,10 @@ Blender
 
 **Blender.001** · [中文新增功能指南](FEATURES.md) · EEVEE 实例与顶点场、GPU 蒙皮、实时天空、DLSS、合成器和声音采样。
 
+这是我为适配自己的 **MMD 制作流程** 而开发的 Blender 个人分支。
+
+个人维护时间有限，我无法保证及时回复 Issue，也无法保证审阅或合并每个 Pull Request（PR）。如需二次开发，请先 **Fork 本仓库**，在自己的分支上继续开发。
+
 Blender is the free and open source 3D creation suite.
 It supports the entirety of the 3D pipeline—modeling, rigging, animation, simulation, rendering, compositing,
 motion tracking and video editing.
