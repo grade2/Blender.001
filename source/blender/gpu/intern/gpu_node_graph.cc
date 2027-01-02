@@ -8,7 +8,9 @@
  * Intermediate node graph for generating GLSL shaders.
  */
 
+#include <algorithm>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <variant>
@@ -1137,6 +1139,90 @@ bool GPU_realtime_sky_link(GPUMaterial *material,
                                     view});
 }
 
+static GPUScreenBufferLinks &screen_buffer_links_ensure(GPUNodeGraph &graph)
+{
+  if (!graph.screen_buffer_links) {
+    graph.screen_buffer_links = std::make_unique<GPUScreenBufferLinks>();
+  }
+  return *graph.screen_buffer_links;
+}
+
+bool GPU_material_screen_buffer_write(GPUMaterial *mat,
+                                      const char *name,
+                                      int divisor,
+                                      int format,
+                                      bool cache_probe,
+                                      GPUNodeLink *color)
+{
+  GPUNodeGraph &graph = GPU_material_node_graph(*mat);
+  /* Only output links get automatic type conversion. Materialize unlinked scalar and
+   * vector sockets first so their uniforms keep their original types. */
+  if (ELEM(color->link_type, GPU_NODE_LINK_UNIFORM, GPU_NODE_LINK_CONSTANT) &&
+      !std::holds_alternative<float4>(color->data))
+  {
+    const char *set = std::holds_alternative<float>(color->data) ? "set_value" : "set_rgb";
+    if (!GPU_node_graph_link(graph, set, {color}, {&color})) {
+      return false;
+    }
+  }
+  GPUNodeLink *outlink = nullptr;
+  if (!GPU_node_graph_link(graph, "node_screen_buffer_write", {color}, {&outlink})) {
+    return false;
+  }
+  screen_buffer_links_ensure(graph).writers.append({name, outlink, {divisor, format, cache_probe}});
+  return true;
+}
+
+bool GPU_material_screen_buffer_read(GPUMaterial *mat,
+                                     const char *name,
+                                     bool linear,
+                                     bool previous,
+                                     bNode *node,
+                                     GPUNodeStack *in,
+                                     GPUNodeStack *out)
+{
+  GPUNodeGraph &graph = GPU_material_node_graph(*mat);
+  GPUScreenBufferLinks &links = screen_buffer_links_ensure(graph);
+  auto &textures = previous ? links.previous_textures : links.textures;
+  GPUMaterialTexture *&texture = textures.lookup_or_add(name, nullptr);
+  if (!texture) {
+    texture = gpu_node_graph_add_texture(
+        &graph, nullptr, nullptr, nullptr, nullptr, false, GPUSamplerState::default_sampler());
+    texture->is_screen_buffer = true;
+    texture->screen_buffer_previous = previous;
+  }
+  else {
+    texture->users++;
+  }
+  GPUNodeLink *sampler = gpu_node_link_create();
+  sampler->link_type = GPU_NODE_LINK_IMAGE;
+  sampler->texture = texture;
+  if (!GPU_node_graph_stack_link(graph,
+                                 node,
+                                 "node_screen_buffer_read",
+                                 in,
+                                 out,
+                                 {GPU_constant(float(in[0].link != nullptr)),
+                                  GPU_constant(float(linear)),
+                                  GPU_constant(0.0f),
+                                  sampler,
+                                  GPU_shading_data()}))
+  {
+    return false;
+  }
+  /* The valid input precedes the sampler and shading data. It stays zero until pruning. */
+  GPUInput *valid = out[0].link->output->node->inputs.last()->prev->prev;
+  BLI_assert(valid->source == GPU_SOURCE_CONSTANT && valid->type == GPU_FLOAT);
+  links.readers.append({name, valid, texture});
+  return true;
+}
+
+Span<const GPUScreenBuffer> GPU_material_screen_buffers(GPUMaterial *mat)
+{
+  const auto &buffers = GPU_material_node_graph(*mat).screen_buffers;
+  return {buffers.data(), buffers.size()};
+}
+
 GPUNodeLink *GPU_image_sky(GPUMaterial *mat,
                            int width,
                            int height,
@@ -1444,6 +1530,17 @@ bool GPU_node_graph_stack_link(GPUNodeGraph &graph,
           gpu_node_input_socket(nullptr, nullptr, node, link->socket, -1);
         }
         else {
+          /* Bump splits its height input into a function, breaking the ordinary graph link.
+           * Keep that dependency for read reachability and feedback checks only. */
+          if (graph.screen_buffer_links && link->link_type == GPU_NODE_LINK_DIFFERENTIATE_FLOAT_FN)
+          {
+            for (const auto &fn : graph.material_functions) {
+              if (STREQ(fn.name, link->differentiate_float.function_name)) {
+                graph.screen_buffer_links->functions.append({node, fn.outlink});
+                break;
+              }
+            }
+          }
           gpu_node_input_link(node, link, function->paramtype[i]);
         }
       }
@@ -1561,6 +1658,8 @@ void gpu_node_graph_free_nodes(GPUNodeGraph *graph)
   graph->outlink_volume = nullptr;
   graph->outlink_displacement = nullptr;
   graph->outlink_thickness = nullptr;
+  graph->outlink_screen_buffers.clear_and_shrink();
+  graph->screen_buffer_links.reset();
 }
 
 void gpu_node_graph_free(GPUNodeGraph *graph)
@@ -1626,6 +1725,176 @@ void gpu_nodes_tag(GPUNodeGraph *graph, GPUNodeLink *link_start, GPUNodeTag tag)
   }
 }
 
+/** Discover dependencies on the inlined graph, including implicit zone and Bump links. */
+static void screen_buffer_resolve(GPUNodeGraph &graph, const GPUScreenBufferLinks &links)
+{
+  struct WriterState {
+    Vector<int> inputs;
+    Vector<int> previous;
+    bool history = false;
+    bool duplicate = false;
+    bool needed = false;
+    int index = -1;
+  };
+  Vector<WriterState> states(links.writers.size());
+  Map<StringRef, int> by_name;
+  for (const int i : links.writers.index_range()) {
+    const std::string &name = links.writers[i].name;
+    if (!by_name.add(name, i)) {
+      states[by_name.lookup(name)].duplicate = true;
+    }
+  }
+
+  /* A null output means the regular roots, already tagged before resolving screen buffers. */
+  auto dependencies = [&](GPUNodeLink *outlink, Vector<int> &previous) {
+    auto tagged = [&](const GPUNode *node) {
+      return outlink ? (node->tag & GPU_NODE_TAG_SCREEN_BUFFER) != 0 :
+                       node->tag != GPU_NODE_TAG_NONE;
+    };
+    if (outlink) {
+      gpu_nodes_tag(&graph, outlink, GPU_NODE_TAG_SCREEN_BUFFER);
+    }
+    /* Callers are linked after their callees, including nested functions. */
+    for (auto it = links.functions.rbegin(); it != links.functions.rend(); ++it) {
+      if (tagged(it->caller)) {
+        gpu_nodes_tag(&graph, it->outlink, GPU_NODE_TAG_SCREEN_BUFFER);
+      }
+    }
+    Vector<int> inputs;
+    for (const auto &reader : links.readers) {
+      if (tagged(reader.valid->node) && !reader.name.empty()) {
+        if (const int *source = by_name.lookup_ptr(reader.name)) {
+          (reader.texture->screen_buffer_previous ? previous : inputs).append_non_duplicates(*source);
+        }
+      }
+    }
+    for (GPUNode &node : graph.nodes) {
+      node.tag &= ~GPU_NODE_TAG_SCREEN_BUFFER;
+    }
+    return inputs;
+  };
+
+  Vector<int> previous_roots;
+  const Vector<int> roots = dependencies(nullptr, previous_roots);
+  Vector<int> reachable = roots;
+  for (const int id : previous_roots) {
+    reachable.append_non_duplicates(id);
+  }
+  Vector<int> pending;
+  for (int i = 0; i < reachable.size(); i++) {
+    const int id = reachable[i];
+    const auto &writer = links.writers[id];
+    const GPUScreenBuffer &settings = writer.settings;
+    if (states[id].duplicate) {
+      fprintf(stderr, "Screen buffer '%s': multiple writers.\n", writer.name.c_str());
+      continue;
+    }
+    if (!ELEM(settings.divisor, 1, 2, 4, 8) || settings.format < 0 || settings.format > 5) {
+      fprintf(stderr, "Screen buffer '%s': invalid resolution or format.\n", writer.name.c_str());
+      continue;
+    }
+    states[id].inputs = dependencies(writer.outlink, states[id].previous);
+    for (const int input : states[id].previous) {
+      reachable.append_non_duplicates(input);
+    }
+    for (const int input : states[id].inputs) {
+      reachable.append_non_duplicates(input);
+    }
+    pending.append(id);
+  }
+
+  /* Only schedule writers whose named inputs have all been scheduled. This excludes cycles
+   * and their consumers without imposing a nesting limit or affecting independent chains. */
+  Vector<int> order;
+  bool progress;
+  do {
+    progress = false;
+    for (const int id : pending) {
+      WriterState &state = states[id];
+      if (state.index == -1 && std::ranges::all_of(state.inputs, [&](int input) {
+            return states[input].index != -1;
+          }))
+      {
+        state.index = int(order.append_and_get_index(id));
+        progress = true;
+      }
+    }
+  } while (progress);
+
+  /* History is a liveness edge, not a same-frame ordering constraint. Walk from accepted
+   * roots in both domains: temporal cycles cannot be pruned in reverse topological order. */
+  Vector<int> live;
+  auto keep = [&](const int id, const bool history) {
+    WriterState &state = states[id];
+    if (state.index == -1) {
+      fprintf(stderr,
+              "Screen buffer '%s': cyclic or invalid dependency.\n",
+              links.writers[id].name.c_str());
+      return;
+    }
+    state.history |= history;
+    if (!state.needed) {
+      state.needed = true;
+      live.append(id);
+    }
+  };
+  for (const int id : roots) {
+    keep(id, false);
+  }
+  for (const int id : previous_roots) {
+    keep(id, true);
+  }
+  for (int i = 0; i < live.size(); i++) {
+    const WriterState &state = states[live[i]];
+    for (const int id : state.inputs) {
+      keep(id, false);
+    }
+    for (const int id : state.previous) {
+      keep(id, true);
+    }
+  }
+
+  /* Only current reads extend the transient texture lifetime. A previous-only writer
+   * may have no current sampler at all. */
+  int history_slot = 0;
+  for (const int id : order) {
+    WriterState &state = states[id];
+    if (!state.needed) {
+      continue;
+    }
+    const auto &writer = links.writers[id];
+    const int index = int(graph.screen_buffers.append_and_get_index(writer.settings));
+    state.index = index;
+    graph.outlink_screen_buffers.append(writer.outlink);
+    if (state.history) {
+      graph.screen_buffers[index].history_name = writer.name;
+      graph.screen_buffers[index].history_slot = history_slot++;
+    }
+    for (const int input : state.inputs) {
+      graph.screen_buffers[states[input].index].last_use = index;
+    }
+  }
+  for (const int id : roots) {
+    if (states[id].needed) {
+      graph.screen_buffers[states[id].index].last_use = int(graph.screen_buffers.size());
+    }
+  }
+  for (const auto &reader : links.readers) {
+    const int *id = by_name.lookup_ptr(reader.name);
+    if (!id || !states[*id].needed) {
+      continue;
+    }
+    const int index = states[*id].index;
+    const int slot = graph.screen_buffers[index].history_slot;
+    if (reader.texture->screen_buffer_previous && slot < 0) {
+      continue;
+    }
+    reader.texture->screen_buffer_index = index;
+    /* 0 is unresolved, 1 is current, negative values select a per-view validity bit. */
+    reader.valid->constant_data = reader.texture->screen_buffer_previous ? -float(slot + 1) : 1.0f;
+  }
+}
+
 void gpu_node_graph_prune_unused(GPUNodeGraph *graph)
 {
   for (GPUNode &node : graph->nodes) {
@@ -1643,11 +1912,20 @@ void gpu_node_graph_prune_unused(GPUNodeGraph *graph)
   for (GPUNodeGraphOutputLink &output : graph->outlink_frame_buffers) {
     gpu_nodes_tag(graph, output.outlink, GPU_NODE_TAG_FRAME_BUFFER);
   }
-  for (GPUNodeGraphFunctionLink &funclink : graph->material_functions) {
-    gpu_nodes_tag(graph, funclink.outlink, GPU_NODE_TAG_FUNCTION);
-  }
   for (GPUNodeGraphOutputLink &compositor_link : graph->outlink_compositor) {
     gpu_nodes_tag(graph, compositor_link.outlink, GPU_NODE_TAG_COMPOSITOR);
+  }
+
+  if (graph->screen_buffer_links) {
+    screen_buffer_resolve(*graph, *graph->screen_buffer_links);
+    graph->screen_buffer_links.reset();
+  }
+  /* Keep all selected outputs for the optimized pass after unused nodes have been freed. */
+  for (GPUNodeLink *outlink : graph->outlink_screen_buffers) {
+    gpu_nodes_tag(graph, outlink, GPU_NODE_TAG_SCREEN_BUFFER);
+  }
+  for (GPUNodeGraphFunctionLink &funclink : graph->material_functions) {
+    gpu_nodes_tag(graph, funclink.outlink, GPU_NODE_TAG_FUNCTION);
   }
 
   int read_id = 0;

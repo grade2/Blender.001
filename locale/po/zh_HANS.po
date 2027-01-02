@@ -169127,6 +169127,98 @@ msgid "Set Frame Buffer"
 msgstr "设置帧缓冲区"
 
 
+msgid "Read Screen Buffer"
+msgstr "读取屏幕缓冲区"
+
+
+msgid "Set Screen Buffer"
+msgstr "设置屏幕缓冲区"
+
+
+msgid "Sample a named screen buffer in the EEVEE world shader"
+msgstr "在 EEVEE 世界着色器中采样指定名称的屏幕缓冲区"
+
+
+msgid "Write a named screen buffer before shading the EEVEE world"
+msgstr "在 EEVEE 世界着色前写入指定名称的屏幕缓冲区"
+
+
+msgid "Name shared by the screen buffer writer and its readers"
+msgstr "屏幕缓冲区写入节点与读取节点共用的名称"
+
+
+msgid "Pixel Offset"
+msgstr "像素偏移"
+
+
+msgid "Quarter"
+msgstr "四分之一"
+
+
+msgid "Eighth"
+msgstr "八分之一"
+
+
+msgid "Cache Probe"
+msgstr "缓存探针"
+
+
+msgid "Freeze the last complete environment probe in the viewport while the visible world updates. Disabling refreshes the lighting. No freezing for offline renders"
+msgstr "在视口中冻结上一次完整采集的环境探针，同时继续更新可见的世界背景。关闭此选项会刷新光照。离线渲染不冻结探针"
+
+
+msgid "Sample the closest pixel"
+msgstr "采样最近的像素"
+
+
+msgid "Interpolate between neighboring pixels"
+msgstr "在相邻像素之间插值"
+
+
+msgid "How to sample the screen buffer between pixel centers"
+msgstr "在像素中心之间采样屏幕缓冲区的方式"
+
+
+msgid "Fraction of the render width and height used by the screen buffer"
+msgstr "屏幕缓冲区宽度和高度相对于渲染尺寸的比例"
+
+
+msgid "Channels and floating-point precision stored per pixel"
+msgstr "每个像素存储的通道及浮点精度"
+
+
+msgid "Type of input to write to the screen buffer"
+msgstr "写入屏幕缓冲区的输入类型"
+
+
+msgid "Normalized coordinates, or the current screen position if unconnected"
+msgstr "归一化坐标，未连接时使用当前屏幕位置"
+
+
+msgid "Offset in screen buffer pixels along X and Y"
+msgstr "沿 X 轴和 Y 轴的偏移量，单位为屏幕缓冲区像素"
+
+
+msgid "Red channel of the sampled pixel"
+msgstr "采样像素的红色通道"
+
+
+msgid "RGB channels of the sampled pixel"
+msgstr "采样像素的 RGB 通道"
+
+
+msgid "One if a matching writer is available"
+msgstr "存在匹配的写入节点时为 1"
+
+
+msgid "Size of one pixel in UV coordinates"
+msgstr "单个像素在 UV 坐标中的尺寸"
+
+
+msgid "Buffer width and height in pixels"
+msgstr "缓冲区的宽度和高度，单位为像素"
+
+
 msgid "Initial Value"
 msgstr "初始值"
 

@@ -129,11 +129,30 @@ eevee::MaterialFrameBufferHistory *RE_eevee_material_frame_buffer_get(
       render.scene->id.session_uid, layer_name, view_name);
 }
 
+eevee::ScreenBufferHistory &RenderDisplay::eevee_screen_buffer_history_get(
+    const unsigned int scene_uid, const char *layer_name, const char *view_name)
+{
+  return eevee_screen_buffer_histories_[{scene_uid, layer_name, view_name}];
+}
+
+eevee::ScreenBufferHistory *RE_eevee_screen_buffer_history_get(RenderEngine *engine,
+                                                               const char *layer_name,
+                                                               const char *view_name)
+{
+  if (!engine || (engine->flag & RE_ENGINE_PREVIEW) || !engine->re) {
+    return nullptr;
+  }
+  Render &render = *engine->re;
+  return &render.display->eevee_screen_buffer_history_get(
+      render.scene->id.session_uid, layer_name, view_name);
+}
+
 void RenderDisplay::free_gpu_context()
 {
   if (blender_gpu_context) {
     WM_system_gpu_context_activate(system_gpu_context);
     GPU_context_active_set(static_cast<GPUContext *>(blender_gpu_context));
+    eevee_screen_buffer_histories_.clear();
     GPU_context_discard(static_cast<GPUContext *>(blender_gpu_context));
     blender_gpu_context = nullptr;
   }

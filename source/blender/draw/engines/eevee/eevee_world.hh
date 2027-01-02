@@ -47,6 +47,7 @@ class World {
 
   /* Used to detect if world change. */
   blender::World *prev_original_world = nullptr;
+  bool cache_probe_ = false;
   Vector<float3> surface_sun_directions_;
   Vector<float3> volume_sun_directions_;
 

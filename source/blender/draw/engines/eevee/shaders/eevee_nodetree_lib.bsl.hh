@@ -60,6 +60,10 @@ struct LightAccumulation {
 struct ShadingData {
   /** Fragment coordinate. */
   float4 frag_co;
+  /** Local coordinates of the current world view, including probe faces. */
+  packed_float2 screen_uv;
+  /** Previous screen textures available to this view, independent of pixel coverage. */
+  int4 screen_history_valid;
   /** World position. */
   packed_float3 P;
   /** Surface Normal. Normalized, overridden by bump displacement. */

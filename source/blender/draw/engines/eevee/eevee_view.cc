@@ -96,6 +96,7 @@ void ShadingView::render()
   /* Hand off gsplat compute workload for the current view before draws. */
   DRW_gsplat_ensure_radiance(*inst_.manager, render_view_);
 
+  inst_.screen_history_face = inst_.camera.is_panoramic() ? int(face_id_) : -1;
   RenderBuffers &rbufs = inst_.render_buffers;
   rbufs.acquire(extent_);
 

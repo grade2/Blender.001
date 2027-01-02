@@ -390,6 +390,10 @@ struct GPUMaterialTexture {
   GPUMaterialImage3D *image_3d = nullptr;
   /* Only the transmittance sampler owns the descriptor for the three lookups. */
   struct GPURealtimeSky *realtime_sky = nullptr;
+  /* Shared by reads of the same name and supplied by the view. */
+  bool is_screen_buffer = false;
+  bool screen_buffer_previous = false;
+  int screen_buffer_index = -1; /* Index in GPU_material_screen_buffers, or -1 for invalid reads. */
   char sampler_name[32];       /* Name of sampler in GLSL. */
   char tiled_mapping_name[32]; /* Name of tile mapping sampler in GLSL. */
   int users;
@@ -417,6 +421,33 @@ bool GPU_realtime_sky_link(GPUMaterial *material,
                            const float xyz_to_r[3],
                            const float xyz_to_g[3],
                            const float xyz_to_b[3]);
+
+struct GPUScreenBuffer {
+  int divisor;
+  int format; /* R16F, RG16F, RGBA16F, R32F, RG32F or RGBA32F. */
+  bool cache_probe;
+  /** Last consuming writer, or the number of writers when used by the final shader. */
+  int last_use = -1;
+  /** Only populated for writers reachable through a previous-frame read. */
+  std::string history_name = {};
+  int history_slot = -1;
+};
+
+bool GPU_material_screen_buffer_write(GPUMaterial *mat,
+                                      const char *name,
+                                      int divisor,
+                                      int format,
+                                      bool cache_probe,
+                                      GPUNodeLink *color);
+bool GPU_material_screen_buffer_read(GPUMaterial *mat,
+                                     const char *name,
+                                     bool linear,
+                                     bool previous,
+                                     bNode *node,
+                                     GPUNodeStack *in,
+                                     GPUNodeStack *out);
+/** Active screen buffer settings in dependency order, matching GPUCodegenOutput::screen_buffers. */
+Span<const GPUScreenBuffer> GPU_material_screen_buffers(GPUMaterial *mat);
 
 ListBaseT<GPUMaterialAttribute> GPU_material_attributes(const GPUMaterial *material);
 ListBaseT<GPUMaterialTexture> GPU_material_textures(GPUMaterial *material);
@@ -692,6 +723,7 @@ struct GPUCodegenOutput {
   GPUGraphOutput frame_buffer_reads;
   int frame_buffer_read_count = 0;
   Vector<std::string> frame_buffer_varying_names;
+  Vector<GPUGraphOutput> screen_buffers;
   GPUGraphOutput surface;
   GPUGraphOutput volume;
   GPUGraphOutput thickness;

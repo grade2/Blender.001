@@ -88,12 +88,14 @@ void register_shader_nodes()
   register_node_type_sh_radial_tiling();
   register_node_type_sh_raycast();
   register_node_type_sh_read_frame_buffer();
+  register_node_type_sh_read_screen_buffer();
   register_node_type_sh_rgb();
   register_node_type_sh_rgbtobw();
   register_node_type_sh_script();
   register_node_type_sh_sepcolor();
   register_node_type_sh_sepxyz();
   register_node_type_sh_set_frame_buffer();
+  register_node_type_sh_set_screen_buffer();
   register_node_type_sh_shadertorgb();
   register_node_type_sh_shadow_raycast();
   register_node_type_sh_squeeze();

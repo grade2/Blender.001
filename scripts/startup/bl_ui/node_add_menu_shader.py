@@ -65,6 +65,11 @@ def object_material_eevee_shader_nodes_poll(context):
     return object_material_shader_nodes_poll(context) and eevee_shader_nodes_poll(context)
 
 
+def screen_buffer_shader_nodes_poll(context):
+    return (eevee_shader_nodes_poll(context) and
+            (world_shader_nodes_poll(context) or object_material_shader_nodes_poll(context)))
+
+
 class NODE_MT_shader_node_input_base(node_add_menu.NodeMenu):
     bl_label = "Input"
 
@@ -147,6 +152,7 @@ class NODE_MT_shader_node_input_base(node_add_menu.NodeMenu):
             poll=object_material_shader_nodes_poll(context)
         )
         self.node_operator(layout, "ShaderNodeRaycast", poll=object_material_shader_nodes_poll(context))
+        self.node_operator(layout, "ShaderNodeReadScreenBuffer", poll=screen_buffer_shader_nodes_poll(context))
         self.node_operator_with_outputs(context, layout, "GeometryNodeInputSceneTime", ["Frame", "Seconds"])
         self.node_operator(layout, "ShaderNodeShadowRaycast", poll=object_eevee_shader_nodes_poll(context))
         self.node_operator(layout, "ShaderNodeTangent")
@@ -222,6 +228,7 @@ class NODE_MT_shader_node_output_base(node_add_menu.NodeMenu):
             "ShaderNodeOutputWorld",
             poll=world_shader_nodes_poll(context),
         )
+        self.node_operator(layout, "ShaderNodeSetScreenBuffer", poll=screen_buffer_shader_nodes_poll(context))
         layout.separator()
         self.node_operator(layout, "NodeEnableOutput")
         self.node_operator_with_searchable_enum(context, layout, "GeometryNodeWarning", "warning_type")

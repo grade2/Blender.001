@@ -491,7 +491,11 @@ static const EnumPropertyItem rna_enum_bake_save_mode_items_data[] = {
      0,
      "Internal",
      "Save the baking map in an internal image data-block"},
-    {R_BAKE_SAVE_EXTERNAL, "EXTERNAL", 0, "External", "Save the baking map in an external file"},
+    {R_BAKE_SAVE_EXTERNAL,
+     "EXTERNAL",
+     0,
+     "External",
+     "Save the baking map in an external file (currently unsupported)"},
 };
 
 const Span<EnumPropertyItem> rna_enum_bake_save_mode_items = rna_enum_bake_save_mode_items_data;
@@ -1024,13 +1028,6 @@ static void rna_Scene_camera_update(Main *bmain, Scene * /*scene_unused*/, Point
   WM_windows_scene_data_sync(&wm->windows, scene);
   DEG_id_tag_update(&scene->id, ID_RECALC_SYNC_TO_EVAL);
   DEG_relations_tag_update(bmain);
-}
-
-static void rna_Scene_render_keep_previous_update(Main * /*bmain*/,
-                                                  Scene * /*active_scene*/,
-                                                  PointerRNA *ptr)
-{
-  BKE_render_slots_keep_previous_update(static_cast<Scene *>(ptr->data));
 }
 
 static void rna_Scene_fps_update(Main *bmain, Scene * /*active_scene*/, PointerRNA *ptr)
@@ -6342,13 +6339,13 @@ static void rna_def_bake_data(BlenderRNA *brna)
   srna.add_int("width", PROP_PIXEL)
       .range(4, 10000)
       .label("Width")
-      .description("Horizontal dimension of the baking map")
+      .description("Horizontal dimension of the baking map (external only)")
       .update(NC_SCENE | ND_RENDER_OPTIONS);
 
   srna.add_int("height", PROP_PIXEL)
       .range(4, 10000)
       .label("Height")
-      .description("Vertical dimension of the baking map")
+      .description("Vertical dimension of the baking map (external only)")
       .update(NC_SCENE | ND_RENDER_OPTIONS);
 
   srna.add_int("margin", PROP_PIXEL)
@@ -10078,16 +10075,6 @@ void RNA_def_scene(BlenderRNA *brna)
       .editable(false)
       .label("Render Image")
       .description("Image with the render result and render slots of the scene");
-
-  srna.add_int("render_keep_previous")
-      .sdna("render_keep_previous")
-      .range(0, 100)
-      .animatable(false)
-      .label("Keep Previous Renders")
-      .description(
-          "Number of previous renders to automatically keep in render slots, for comparison with "
-          "the last render. Cached on disk for the duration of the session")
-      .update(NC_IMAGE | ND_DISPLAY, "rna_Scene_render_keep_previous_update");
 
   srna.add_pointer("viewer_image")
       .struct_type("Image")

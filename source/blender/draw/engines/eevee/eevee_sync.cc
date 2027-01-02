@@ -484,7 +484,8 @@ void SyncModule::sync_mesh(const ObjectRef &ob_ref)
                                        key,
                                        matbuf_topology,
                                        corner_verts,
-                                       consumers);
+                                       consumers,
+                                       pass.screen_pass);
     });
 
     if (material.is_alpha_blend_transparent) {
@@ -640,7 +641,8 @@ bool SyncModule::sync_sculpt(const ObjectRef &ob_ref)
 
     sync_common_passes(material, [&](const MaterialPass &pass) {
       if (pass.sub_pass && pass.gpumat) {
-        inst_.material_frame_buffer.draw(*pass.sub_pass, pass.gpumat, *geom, ob_handle.res_handle);
+        inst_.material_frame_buffer.draw(
+            *pass.sub_pass, pass.gpumat, *geom, ob_handle.res_handle, {}, nullptr, {}, {}, pass.screen_pass);
       }
       else {
         geometry_call(pass.sub_pass, geom, ob_handle.res_handle);

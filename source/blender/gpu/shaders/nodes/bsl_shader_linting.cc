@@ -124,6 +124,7 @@
 #include "gpu_shader_material_refraction.bsl.hh"               /* IWYU pragma: export */
 #include "gpu_shader_material_repeat_zone.bsl.hh"              /* IWYU pragma: export */
 #include "gpu_shader_material_rgb_to_bw.bsl.hh"                /* IWYU pragma: export */
+#include "gpu_shader_material_screen_buffer.bsl.hh"            /* IWYU pragma: export */
 #include "gpu_shader_material_rotate_rotation.bsl.hh"          /* IWYU pragma: export */
 #include "gpu_shader_material_rotate_vector.bsl.hh"            /* IWYU pragma: export */
 #include "gpu_shader_material_rotation_to_axis_angle.bsl.hh"   /* IWYU pragma: export */

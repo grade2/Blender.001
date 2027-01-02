@@ -22,6 +22,11 @@ float3 nodetree_displacement(KernelGlobals & /*kg*/, ShadingData & /*sd*/)
   return float3(0.0f);
 }
 
+float4 nodetree_screen_buffer(KernelGlobals & /*kg*/, ShadingData & /*sd*/, int /*stage*/)
+{
+  return float4(0.0f);
+}
+
 /* Material graph connected to the surface output. */
 Closure nodetree_surface(KernelGlobals & /*kg*/, ShadingData & /*sd*/, float /*closure_rand*/)
 {

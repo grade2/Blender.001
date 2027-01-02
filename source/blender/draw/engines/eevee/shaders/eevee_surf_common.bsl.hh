@@ -13,6 +13,13 @@
 
 namespace eevee {
 
+struct SurfaceScreenBuffer {
+  /* Zero disables reads for captures, -1 shades the surface, positive values select writers. */
+  [[push_constant]] int material_screen_stage;
+  [[push_constant]] float2 material_pixel_size;
+  [[push_constant]] int4 material_history_valid;
+};
+
 /* Common interface */
 struct VertOutCommon {
   /* World Position. */
@@ -128,6 +135,8 @@ void init_globals_pointcloud(const VertOutPointcloud &ptcloud_interp, ShadingDat
   ShadingData sd;
   /* Default values. */
   sd.frag_co = fragment_co;
+  sd.screen_uv = float2(-1.0f);
+  sd.screen_history_valid = int4(0);
   sd.matbuf_point_id = -1;
   sd.matbuf_owner = false;
   sd.matbuf_evaluate = false;

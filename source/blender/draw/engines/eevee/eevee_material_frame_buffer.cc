@@ -167,7 +167,8 @@ void MaterialFrameBuffer::draw(draw::PassMain::Sub &pass,
                                const MaterialFrameBufferKey &key,
                                MaterialFrameBufferTopology *topology,
                                const Span<int> corner_verts,
-                               const Span<InstanceFieldBinding *> consumers)
+                               const Span<InstanceFieldBinding *> consumers,
+                               draw::PassMain::Sub *screen_pass)
 {
   gpu::Shader *shader = GPU_material_flag_get(material, GPU_MATFLAG_FRAME_BUFFER) ?
                             GPU_material_get_shader(material) :
@@ -175,6 +176,9 @@ void MaterialFrameBuffer::draw(draw::PassMain::Sub &pass,
   const bool source = shader && GPU_shader_get_uniform(shader, "matbuf_evaluate") != -1;
   if (!source && consumers.is_empty()) {
     pass.draw(&geometry, handle);
+    if (screen_pass) {
+      screen_pass->draw(&geometry, handle);
+    }
     return;
   }
   ensure_empty_buffers();
@@ -331,16 +335,23 @@ void MaterialFrameBuffer::draw(draw::PassMain::Sub &pass,
                        cached.owners.get(), material, &geometry, handle, input, output});
     }
   }
-  if (!source) {
-    pass.draw(&geometry, handle);
-    return;
+  /* Evaluate vertex fields only once. All screen stages read this same object snapshot. */
+  auto draw_surface = [&](draw::PassMain::Sub &target) {
+    if (!source) {
+      target.draw(&geometry, handle);
+      return;
+    }
+    draw::PassMain::Sub &object_pass = target.sub("MaterialFrameBuffer");
+    object_pass.bind_ssbo("matbuf_read", input);
+    object_pass.bind_ssbo("matbuf_write", zero_points_);
+    object_pass.push_constant("matbuf_config", config);
+    object_pass.push_constant("matbuf_evaluate", 0);
+    object_pass.draw(&geometry, handle);
+  };
+  draw_surface(pass);
+  if (screen_pass) {
+    draw_surface(*screen_pass);
   }
-  draw::PassMain::Sub &object_pass = pass.sub("MaterialFrameBuffer");
-  object_pass.bind_ssbo("matbuf_read", input);
-  object_pass.bind_ssbo("matbuf_write", zero_points_);
-  object_pass.push_constant("matbuf_config", config);
-  object_pass.push_constant("matbuf_evaluate", 0);
-  object_pass.draw(&geometry, handle);
 }
 
 void MaterialFrameBuffer::evaluate(Instance &inst, draw::View &view, const bool before_shading)
@@ -591,6 +602,7 @@ void MaterialFrameBuffer::evaluate_level(Instance &inst, draw::View &view, Targe
   evaluate_ps.init();
   evaluate_ps.state_set(DRW_STATE_NO_DRAW);
   evaluate_ps.material_set(*inst.manager, target.material, false, inst.anisotropic_filtering);
+  inst.pipelines.bind_inactive_screen_buffers(evaluate_ps, target.material, true);
   /* Vulkan tracks the full material interface even with rasterization discarded. */
   inst.gbuffer.bind_optional_layers(evaluate_ps);
   evaluate_ps.bind_image(RBUFS_COLOR_SLOT, &inst.render_buffers.rp_color_tx);

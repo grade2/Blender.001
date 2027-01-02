@@ -2403,8 +2403,9 @@ ccl_device_forceinline void volume_integrate_ray_marching(
 
       if (runtime_flag & SR_SCATTER) {
 #  ifdef __DENOISING_FEATURES__
-        /* Accumulate albedo for denoising features. */
-        if (write_denoising_features && (runtime_flag & SR_SCATTER)) {
+        /* Accumulate albedo for denoising features. Only up to the indirect
+         * scatter point, like emission. */
+        if (write_denoising_features && !result.indirect_scatter) {
           const Spectrum albedo = safe_divide_color(coeff.sigma_s, coeff.sigma_t);
           accum_albedo += result.indirect_throughput * albedo * (one_spectrum() - transmittance);
         }
@@ -2415,9 +2416,13 @@ ccl_device_forceinline void volume_integrate_ray_marching(
             sd, ray, equiangular_coeffs, coeff, transmittance, vstep.t, vstate, result);
       }
       else if (runtime_flag & SR_EXTINCTION) {
-        /* Absorption only. */
-        result.indirect_throughput *= transmittance;
-        result.direct_throughput *= transmittance;
+        /* Absorption only, up to the scatter points. */
+        if (!result.indirect_scatter) {
+          result.indirect_throughput *= transmittance;
+        }
+        if (!result.direct_scatter) {
+          result.direct_throughput *= transmittance;
+        }
       }
 
       if (volume_integrate_should_stop(result)) {

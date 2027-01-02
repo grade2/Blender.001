@@ -1569,7 +1569,8 @@ class NodeTreeMainUpdater {
                SH_NODE_OUTPUT_MATERIAL,
                SH_NODE_OUTPUT_WORLD,
                SH_NODE_OUTPUT_LIGHT,
-               SH_NODE_SET_FRAME_BUFFER))
+               SH_NODE_SET_FRAME_BUFFER,
+               SH_NODE_SET_SCREEN_BUFFER))
       {
         for (const bNodeSocket *socket : node->input_sockets()) {
           input_ancestors[socket->index_in_all_inputs()] =

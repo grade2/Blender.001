@@ -940,6 +940,12 @@ static bool ntree_branch_node_tag(bNode *fromnode, bNode *tonode, void * /*userd
   return true;
 }
 
+static bool is_auxiliary_shader_output(const bNode &node)
+{
+  return ELEM(
+      node.type_legacy, SH_NODE_OUTPUT_AOV, SH_NODE_SET_FRAME_BUFFER, SH_NODE_SET_SCREEN_BUFFER);
+}
+
 /* Avoid adding more node execution when multiple outputs are present. */
 /* NOTE(@fclem): This is also a workaround for the old EEVEE SSS implementation where only the
  * first executed SSS node gets a SSS profile. */
@@ -960,7 +966,7 @@ static void ntree_shader_pruned_unused(bNodeTree *ntree, bNode *output_node)
   }
 
   for (bNode &node : ntree->nodes) {
-    if (ELEM(node.type_legacy, SH_NODE_OUTPUT_AOV, SH_NODE_SET_FRAME_BUFFER)) {
+    if (is_auxiliary_shader_output(node)) {
       node.runtime->tmp_flag = 1;
       bke::node_chain_iterator_backwards(ntree, &node, ntree_branch_node_tag, nullptr, 0);
     }
@@ -1186,14 +1192,14 @@ void ntreeGPUMaterialNodes(bNodeTree *localtree, GPUMaterial *mat)
     iter_shader_to_rgba_depth_count(localtree, output, max_depth);
   }
   for (bNode &node : localtree->nodes) {
-    if (ELEM(node.type_legacy, SH_NODE_OUTPUT_AOV, SH_NODE_SET_FRAME_BUFFER)) {
+    if (is_auxiliary_shader_output(node)) {
       iter_shader_to_rgba_depth_count(localtree, &node, max_depth);
     }
   }
   for (int depth = max_depth; depth >= 0; depth--) {
     ntreeExecGPUNodes(exec, mat, output, &depth);
     for (bNode &node : localtree->nodes) {
-      if (ELEM(node.type_legacy, SH_NODE_OUTPUT_AOV, SH_NODE_SET_FRAME_BUFFER)) {
+      if (is_auxiliary_shader_output(node)) {
         ntreeExecGPUNodes(exec, mat, &node, &depth);
       }
     }

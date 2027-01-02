@@ -241,6 +241,25 @@ MaterialPass MaterialModule::material_pass_get(Object *ob,
       matpass.sub_pass = &shader_sub->sub(GPU_material_get_name(matpass.gpumat));
       matpass.sub_pass->material_set(
           *inst_.manager, matpass.gpumat, true, inst_.anisotropic_filtering);
+      if (!GPU_material_screen_buffers(matpass.gpumat).is_empty()) {
+        const bool supported = geometry_type == MAT_GEOM_MESH && !is_transparent &&
+                               ELEM(pipeline_type, MAT_PIPE_DEFERRED, MAT_PIPE_FORWARD);
+        if (supported && probe_capture == MAT_PROBE_NONE && !inst_.is_baking() &&
+            !(ob->visibility_flag & OB_HIDE_CAMERA))
+        {
+          if (is_forward) {
+            matpass.screen_pass = inst_.pipelines.forward.screen_buffers.add(
+                inst_, blender_mat, matpass.gpumat, *matpass.sub_pass, nullptr);
+          }
+          else {
+            matpass.screen_pass = inst_.pipelines.deferred.screen_buffer_add(
+                inst_, blender_mat, matpass.gpumat, *matpass.sub_pass);
+          }
+        }
+        else {
+          inst_.pipelines.bind_inactive_screen_buffers(*matpass.sub_pass, matpass.gpumat, supported);
+        }
+      }
       if (pipeline_type == MAT_PIPE_FORWARD) {
         matpass.sub_pass->push_constant(
             "use_blended_screen_reflection",

@@ -17,6 +17,7 @@
 
 #include "RE_eevee_dlss.hh"
 #include "RE_eevee_material_frame_buffer.hh"
+#include "RE_eevee_screen_buffer.hh"
 #include "RE_pipeline.h"
 
 #include "eevee_engine.h" /* Own include. */
@@ -67,6 +68,7 @@ static void eevee_render(RenderEngine *engine, Depsgraph *depsgraph)
     instance->film.set_dlss_history(RE_eevee_dlss_history_get(engine, layer->name, viewname));
     instance->material_frame_buffer.set_history(
         RE_eevee_material_frame_buffer_get(engine, layer->name, viewname));
+    instance->screen_history = RE_eevee_screen_buffer_history_get(engine, layer->name, viewname);
     instance->init(size, &rect, &visible_rect, engine, depsgraph, camera_original_ob, layer);
     instance->render_frame(engine, layer, viewname);
   };

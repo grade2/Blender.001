@@ -173,10 +173,16 @@ void Instance::init(const int2 &output_res,
   manager = DRW_manager_get();
   update_eval_members();
   if (is_viewport()) {
-    material_frame_buffer.set_history(draw_ctx->is_viewport_image_render() ||
-                                              draw_ctx->is_viewport_xr() ?
-                                          nullptr :
-                                          &viewport_material_frame_history);
+    const bool persistent = !draw_ctx->is_viewport_image_render() && !draw_ctx->is_viewport_xr();
+    material_frame_buffer.set_history(persistent ? &viewport_material_frame_history : nullptr);
+    screen_history = persistent ? &viewport_screen_history : nullptr;
+  }
+  if (screen_history &&
+      screen_history->begin_frame(
+          scene->r.cfra, DEG_get_original(scene)->id.session_uid, view_layer->name) &&
+      is_viewport())
+  {
+    sampling.reset();
   }
   material_frame_buffer.begin_frame(scene->r.cfra);
 
@@ -633,6 +639,9 @@ void Instance::render_sample()
     lookdev.rotate_world();
     capture_view.render_probes();
 
+    if (screen_history) {
+      screen_history->begin_sample();
+    }
     main_view.render();
 
     lookdev_view.render();
@@ -776,7 +785,11 @@ void Instance::render_frame(RenderEngine *engine, RenderLayer *render_layer, con
   this->film.cryptomatte_sort();
 
   this->render_read_result(engine, render_layer, view_name);
-  material_frame_buffer.finish_frame(RE_engine_test_break(engine));
+  const bool cancelled = RE_engine_test_break(engine);
+  material_frame_buffer.finish_frame(cancelled);
+  if (cancelled && screen_history) {
+    screen_history->discard();
+  }
 
   if (!is_viewport()) {
     double time_elapsed = BLI_time_now_seconds() - start_time;

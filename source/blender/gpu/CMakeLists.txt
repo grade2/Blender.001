@@ -707,6 +707,7 @@ set(GLSL_SRC
   shaders/material/gpu_shader_material_repeat_zone.bsl.hh
   shaders/material/gpu_shader_material_rgb_to_bw.bsl.hh
   shaders/material/gpu_shader_material_rotate_rotation.bsl.hh
+  shaders/material/gpu_shader_material_screen_buffer.bsl.hh
   shaders/material/gpu_shader_material_rotate_vector.bsl.hh
   shaders/material/gpu_shader_material_rotation_to_axis_angle.bsl.hh
   shaders/material/gpu_shader_material_rotation_to_euler.bsl.hh

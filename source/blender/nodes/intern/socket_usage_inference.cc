@@ -288,6 +288,7 @@ class SocketUsageInferencerImpl {
         break;
       }
       case SH_NODE_SET_FRAME_BUFFER:
+      case SH_NODE_SET_SCREEN_BUFFER:
       case SH_NODE_OUTPUT_AOV:
       case SH_NODE_OUTPUT_LIGHT:
       case SH_NODE_OUTPUT_WORLD:

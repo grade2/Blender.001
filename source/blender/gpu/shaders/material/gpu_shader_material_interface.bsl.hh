@@ -67,6 +67,10 @@ struct ObjectInfos {
 struct ShadingData {
   /** Fragment coordinate. */
   float4 frag_co;
+  /** Local coordinates of the current world view, including probe faces. */
+  packed_float2 screen_uv;
+  /** Previous screen textures available to this view, independent of pixel coverage. */
+  int4 screen_history_valid;
   int matbuf_point_id;
   bool matbuf_owner;
   bool matbuf_evaluate;

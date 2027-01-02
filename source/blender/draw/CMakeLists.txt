@@ -126,6 +126,7 @@ set(SRC
   engines/eevee/eevee_realtime_sky.cc
   engines/eevee/eevee_renderbuffers.cc
   engines/eevee/eevee_sampling.cc
+  engines/eevee/eevee_screen_buffer.cc
   engines/eevee/eevee_shader.cc
   engines/eevee/eevee_shadow.cc
   engines/eevee/eevee_skinning.cc
@@ -480,6 +481,7 @@ set(SHADER_SRC_EEVEE
   engines/eevee/shaders/eevee_renderpass_clear.bsl.hh
   engines/eevee/shaders/eevee_reverse_z_lib.bsl.hh
   engines/eevee/shaders/eevee_sampling_lib.bsl.hh
+  engines/eevee/shaders/eevee_screen_buffer_resolve.bsl.hh
   engines/eevee/shaders/eevee_shadow.bsl.hh
   engines/eevee/shaders/eevee_shadow_page_allocate.bsl.hh
   engines/eevee/shaders/eevee_shadow_page_clear.bsl.hh

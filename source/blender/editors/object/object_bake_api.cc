@@ -191,7 +191,7 @@ static void bake_update_image(ScrArea *area, Image *image)
 {
   if (area && area->spacetype == SPACE_IMAGE) { /* in case the user changed while baking */
     SpaceImage *sima = area->spacedata.first_as<SpaceImage>();
-    if (sima) {
+    if (sima && !sima->pin) {
       /* The Render Viewer ignores the editor image. */
       ED_space_image_render_viewer_set(sima, false);
       sima->image = image;
@@ -722,7 +722,7 @@ static bool bake_targets_init_image_textures(const BakeAPIRender *bkr,
   if (materials_num == 0) {
     if (bkr->save_mode == R_BAKE_SAVE_INTERNAL) {
       BKE_report(
-          reports, RPT_ERROR, "No active image found, add a material or bake to an external file");
+          reports, RPT_ERROR, "No active image found, add a material with an image texture");
       return false;
     }
     if (bkr->is_split_materials) {
@@ -852,8 +852,7 @@ static bool bake_targets_output_internal(const BakeAPIRender *bkr,
       all_ok = false;
     }
     else {
-      BKE_report(
-          reports, RPT_INFO, "Baking map saved to internal image, save it externally or pack it");
+      BKE_report(reports, RPT_INFO, "Baking map saved to internal image, save or pack it");
     }
   }
 
@@ -1910,6 +1909,12 @@ static void bake_init_api_data(wmOperator *op, bContext *C, BakeAPIRender *bkr)
   /* XXX hack to force saving to always be internal. Whether (and how) to support
    * external saving will be addressed later */
   if (bkr->save_mode == R_BAKE_SAVE_EXTERNAL) {
+    /* Save mode is not used for other targets. */
+    if (bkr->target == R_BAKE_TARGET_IMAGE_TEXTURES) {
+      BKE_report(op->reports,
+                 RPT_WARNING,
+                 "External bake save mode is currently unsupported, using internal instead");
+    }
     bkr->save_mode = R_BAKE_SAVE_INTERNAL;
   }
 
@@ -2081,7 +2086,7 @@ static void bake_set_props(wmOperator *op, Scene *scene)
 
   prop = RNA_struct_find_property(op->ptr, "height");
   if (!RNA_property_is_set(op->ptr, prop)) {
-    RNA_property_int_set(op->ptr, prop, bake->width);
+    RNA_property_int_set(op->ptr, prop, bake->height);
   }
 
   prop = RNA_struct_find_property(op->ptr, "margin");
@@ -2345,7 +2350,7 @@ void OBJECT_OT_bake(wmOperatorType *ot)
           "Split baked maps per material, using material name in output file (external only)");
   srna.add_bool("use_automatic_name")
       .label("Automatic Name")
-      .description("Automatically name the output file with the pass type");
+      .description("Automatically name the output file with the pass type (external only)");
   srna.add_string("uv_layer")
       .label("UV Layer")
       .description("UV layer to override active")

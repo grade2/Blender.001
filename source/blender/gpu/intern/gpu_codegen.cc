@@ -769,6 +769,17 @@ void GPUCodegen::generate_graphs()
   output.displacement = graph_serialize(
       GPU_NODE_TAG_DISPLACEMENT, graph.outlink_displacement, nullptr);
   output.thickness = graph_serialize(GPU_NODE_TAG_THICKNESS, graph.outlink_thickness, nullptr);
+  /* Serialize each writer in isolation, then restore the union of the active subgraphs. */
+  for (GPUNodeLink *outlink : graph.outlink_screen_buffers) {
+    for (GPUNode &node : graph.nodes) {
+      node.tag &= ~GPU_NODE_TAG_SCREEN_BUFFER;
+    }
+    gpu_nodes_tag(&graph, outlink, GPU_NODE_TAG_SCREEN_BUFFER);
+    output.screen_buffers.append(graph_serialize(GPU_NODE_TAG_SCREEN_BUFFER, outlink));
+  }
+  for (GPUNodeLink *outlink : graph.outlink_screen_buffers) {
+    gpu_nodes_tag(&graph, outlink, GPU_NODE_TAG_SCREEN_BUFFER);
+  }
   if (!graph.outlink_frame_buffers.is_empty()) {
     output.frame_buffer = graph_serialize(GPU_NODE_TAG_FRAME_BUFFER);
   }

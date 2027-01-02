@@ -28,6 +28,8 @@
 
 #include "GPU_work_in_flight.hh"
 
+#include "RE_eevee_screen_buffer.hh"
+
 #include "eevee_ambient_occlusion.hh"
 #include "eevee_camera.hh"
 #include "eevee_cryptomatte.hh"
@@ -118,6 +120,9 @@ class Instance : public DrawEngine {
   MaterialModule materials;
   MaterialFrameBufferHistory viewport_material_frame_history;
   MaterialFrameBuffer material_frame_buffer;
+  ScreenBufferHistory viewport_screen_history;
+  ScreenBufferHistory *screen_history = nullptr;
+  int screen_history_face = -1;
   SubsurfaceModule subsurface;
   PipelineModule pipelines;
   ShadowModule shadows;

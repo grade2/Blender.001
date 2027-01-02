@@ -118,7 +118,8 @@ class MaterialFrameBuffer {
             const MaterialFrameBufferKey &key = {},
             MaterialFrameBufferTopology *topology = nullptr,
             Span<int> corner_verts = {},
-            Span<InstanceFieldBinding *> consumers = {});
+            Span<InstanceFieldBinding *> consumers = {},
+            draw::PassMain::Sub *screen_pass = nullptr);
 
   void evaluate(Instance &inst, draw::View &view, bool before_shading);
   void finish_frame(bool canceled);

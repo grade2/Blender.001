@@ -2287,6 +2287,103 @@ static void def_sh_read_frame_buffer(BlenderRNA *brna, rna::StructBuilder srna)
   srna.sdna_from("bNode", nullptr);
 }
 
+static void def_sh_screen_buffer_name(rna::StructBuilder srna)
+{
+  srna.sdna_from("NodeShaderFrameBuffer", "storage");
+  srna.add_string("buffer_name")
+      .default_value("Screen")
+      .label("Buffer Name")
+      .description("Name shared by the screen buffer writer and its readers")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+  srna.sdna_from("bNode", nullptr);
+}
+
+static void def_sh_read_screen_buffer(BlenderRNA * /*brna*/, rna::StructBuilder srna)
+{
+  /* Keep zero as the current frame for existing screen buffer readers. */
+  static const EnumPropertyItem frame_source_items[] = {
+      {0, "CURRENT", 0, "Current Frame", "Read values written in the current frame"},
+      {1, "PREVIOUS", 0, "Previous Frame", "Read values stored in the previous frame"},
+  };
+  static const EnumPropertyItem interpolation_items[] = {
+      {SHD_INTERP_CLOSEST, "Closest", 0, "Closest", "Sample the closest pixel"},
+      {SHD_INTERP_LINEAR, "Linear", 0, "Linear", "Interpolate between neighboring pixels"},
+  };
+  srna.add_enum("frame_source")
+      .sdna("custom2")
+      .items(frame_source_items)
+      .default_value(0)
+      .label("Frame Source")
+      .description("Frame to read the screen buffer from")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  srna.add_enum("interpolation")
+      .sdna("custom1")
+      .items(interpolation_items)
+      .default_value(SHD_INTERP_LINEAR)
+      .label("Interpolation")
+      .description("How to sample the screen buffer between pixel centers")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  def_sh_screen_buffer_name(srna);
+}
+
+static void def_sh_set_screen_buffer(BlenderRNA * /*brna*/, rna::StructBuilder srna)
+{
+  static const EnumPropertyItem scale_items[] = {
+      {1, "FULL", 0, "Full", ""},
+      {2, "HALF", 0, "Half", ""},
+      {4, "QUARTER", 0, "Quarter", ""},
+      {8, "EIGHTH", 0, "Eighth", ""},
+  };
+  static const EnumPropertyItem format_items[] = {
+      {0, "R16F", 0, "R16F", ""},
+      {1, "RG16F", 0, "RG16F", ""},
+      {2, "RGBA16F", 0, "RGBA16F", ""},
+      {3, "R32F", 0, "R32F", ""},
+      {4, "RG32F", 0, "RG32F", ""},
+      {5, "RGBA32F", 0, "RGBA32F", ""},
+  };
+  static const EnumPropertyItem data_type_items[] = {
+      {SOCK_RGBA, "RGBA", ICON_NODE_SOCKET_RGBA, "Color", ""},
+      {SOCK_FLOAT, "FLOAT", ICON_NODE_SOCKET_FLOAT, "Float", ""},
+      {SOCK_VECTOR, "VECTOR", ICON_NODE_SOCKET_VECTOR, "Vector", ""},
+  };
+
+  srna.add_enum("resolution_scale")
+      .sdna_bitflag("custom1")
+      .items(scale_items)
+      .default_value(1)
+      .label("Resolution Scale")
+      .description("Fraction of the render width and height used by the screen buffer")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  srna.add_bool("cache_probe")
+      .sdna("custom1", 1 << 4)
+      .label("Cache Probe")
+      .description("Freeze the last complete environment probe in the viewport while the visible "
+                   "world updates. Disabling refreshes the lighting. No freezing for offline renders")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  srna.add_enum("format")
+      .sdna("custom2")
+      .items(format_items)
+      .default_value(2)
+      .label("Format")
+      .description("Channels and floating-point precision stored per pixel")
+      .update(NC_NODE | NA_EDITED, "rna_Node_update");
+
+  def_sh_screen_buffer_name(srna);
+  srna.sdna_from("NodeShaderFrameBuffer", "storage");
+  srna.add_enum("data_type")
+      .items(data_type_items)
+      .default_value(SOCK_RGBA)
+      .label("Data Type")
+      .description("Type of input to write to the screen buffer")
+      .update(NC_NODE | NA_EDITED, "rna_Node_socket_update");
+  srna.sdna_from("bNode", nullptr);
+}
+
 static void def_sh_combsep_color(BlenderRNA * /*brna*/, rna::StructBuilder srna)
 {
   srna.sdna_from("NodeCombSepColor", "storage");
@@ -2581,6 +2678,7 @@ void RNA_def_nodes_shader(BlenderRNA *brna)
   define("ShaderNode", "ShaderNodeRadialTiling", def_sh_radial_tiling);
   define("ShaderNode", "ShaderNodeRaycast", def_sh_raycast);
   define("ShaderNode", "ShaderNodeReadFrameBuffer", def_sh_read_frame_buffer);
+  define("ShaderNode", "ShaderNodeReadScreenBuffer", def_sh_read_screen_buffer);
   define("ShaderNode", "ShaderNodeRGB");
   define("ShaderNode", "ShaderNodeRGBCurve", def_rgb_curve);
   define("ShaderNode", "ShaderNodeRGBToBW");
@@ -2588,6 +2686,7 @@ void RNA_def_nodes_shader(BlenderRNA *brna)
   define("ShaderNode", "ShaderNodeSeparateColor", def_sh_combsep_color);
   define("ShaderNode", "ShaderNodeSeparateXYZ");
   define("ShaderNode", "ShaderNodeSetFrameBuffer", def_sh_frame_buffer);
+  define("ShaderNode", "ShaderNodeSetScreenBuffer", def_sh_set_screen_buffer);
   define("ShaderNode", "ShaderNodeShaderToRGB");
   define("ShaderNode", "ShaderNodeShadowRaycast");
   define("ShaderNode", "ShaderNodeSqueeze");

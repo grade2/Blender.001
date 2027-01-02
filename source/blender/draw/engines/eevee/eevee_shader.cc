@@ -575,6 +575,8 @@ const char *ShaderModule::static_shader_create_info_name_get(eShaderType shader_
       return "eevee_surfel_list_sort";
     case SURFEL_RAY:
       return "eevee_surfel_ray";
+    case SCREEN_BUFFER_RESOLVE:
+      return "eevee_screen_buffer_resolve";
     case TRANSPARENCY_RESOLVE:
       return "eevee_forward_resolve";
     case VERTEX_COPY:
@@ -1097,6 +1099,12 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
     }
   }
   info.compilation_constant(gpu::shader::Type::bool_t, "use_transparency", use_transparency);
+  const bool use_surface_screen_buffer = geometry_type == MAT_GEOM_MESH &&
+                                         !is_instance_output && !use_transparency &&
+                                         ELEM(pipeline_type, MAT_PIPE_DEFERRED, MAT_PIPE_FORWARD) &&
+                                         !codegen.screen_buffers.is_empty();
+  info.compilation_constant(
+      gpu::shader::Type::bool_t, "use_surface_screen_buffer", use_surface_screen_buffer);
   const bool use_previous_layer =
       (pipeline_type == MAT_PIPE_FORWARD &&
        (use_transparency || GPU_material_flag_get(gpumat, GPU_MATFLAG_GLOSSY))) ||
@@ -1516,6 +1524,21 @@ void ShaderModule::material_create_info_amend(GPUMaterial *gpumat, GPUCodegenOut
     /* Improve error logging. */
     frag_gen << "#line 1 \"" __FILE__ "\"\n";
     frag_gen << "#line " STRINGIFY(__LINE__) "\n";
+
+    if (geometry_type == MAT_GEOM_WORLD ||
+        ELEM(pipeline_type, MAT_PIPE_DEFERRED, MAT_PIPE_FORWARD))
+    {
+      frag_gen << "float4 nodetree_screen_buffer(KernelGlobals kg, _ref(ShadingData, sd), "
+                  "int stage)\n{\n";
+      const int stages = (geometry_type == MAT_GEOM_WORLD || use_surface_screen_buffer) ?
+                             int(codegen.screen_buffers.size()) : 0;
+      for (const int i : IndexRange(stages)) {
+        const GPUGraphOutput &buffer = codegen.screen_buffers[i];
+        frag_gen << "if (stage == " << i << ") {\n" << buffer.serialized << "}\n";
+        dependencies.extend(buffer.dependencies);
+      }
+      frag_gen << "return float4(0.0);\n}\n\n";
+    }
 
     frag_gen << "Closure nodetree_surface(KernelGlobals kg, _ref(ShadingData, sd), float "
                 "closure_rand)\n";

@@ -568,11 +568,15 @@ class ShaderNodesInliner {
         add_output_type("ShaderNodeOutputAOV"_ustr);
         if (params_.target_engine_ == SHD_OUTPUT_EEVEE) {
           add_output_type("ShaderNodeSetFrameBuffer"_ustr);
+          add_output_type("ShaderNodeSetScreenBuffer"_ustr);
         }
         break;
       case ID_WO:
         add_output_type("ShaderNodeOutputWorld"_ustr);
         add_output_type("ShaderNodeOutputAOV"_ustr);
+        if (params_.target_engine_ == SHD_OUTPUT_EEVEE) {
+          add_output_type("ShaderNodeSetScreenBuffer"_ustr);
+        }
         break;
       case ID_LA:
         add_output_type("ShaderNodeOutputLight"_ustr);

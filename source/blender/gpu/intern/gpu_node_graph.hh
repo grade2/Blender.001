@@ -10,14 +10,18 @@
 
 #pragma once
 
+#include <memory>
+#include <string>
 #include <variant>
 
 #include "DNA_listBase.h"
 
 #include "BLI_enum_flags.hh"
+#include "BLI_map.hh"
 #include "BLI_math_matrix_types.hh"
 #include "BLI_math_vector_types.hh"
 #include "BLI_span.hh"
+#include "BLI_vector.hh"
 
 #include "GPU_material.hh"
 
@@ -73,6 +77,7 @@ enum GPUNodeTag {
   GPU_NODE_TAG_COMPOSITOR = (1 << 6),
   GPU_NODE_TAG_FRAME_BUFFER = (1 << 7),
   GPU_NODE_TAG_FRAME_BUFFER_READ = (1 << 8),
+  GPU_NODE_TAG_SCREEN_BUFFER = (1 << 9),
 };
 
 ENUM_OPERATORS(GPUNodeTag)
@@ -189,6 +194,29 @@ struct GPUNodeGraphFunctionLink {
   GPUNodeLink *outlink;
 };
 
+/** Temporary links for matching readers to writers after graph expansion. */
+struct GPUScreenBufferLinks {
+  struct Writer {
+    std::string name;
+    GPUNodeLink *outlink;
+    GPUScreenBuffer settings;
+  };
+  struct Reader {
+    std::string name;
+    GPUInput *valid;
+    GPUMaterialTexture *texture;
+  };
+  struct FunctionCall {
+    GPUNode *caller;
+    GPUNodeLink *outlink;
+  };
+  Vector<Writer> writers;
+  Vector<Reader> readers;
+  Vector<FunctionCall> functions;
+  Map<std::string, GPUMaterialTexture *> textures;
+  Map<std::string, GPUMaterialTexture *> previous_textures;
+};
+
 struct GPUNodeGraph {
   /* Nodes */
   ListBaseT<GPUNode> nodes;
@@ -198,6 +226,9 @@ struct GPUNodeGraph {
   GPUNodeLink *outlink_volume;
   GPUNodeLink *outlink_displacement;
   GPUNodeLink *outlink_thickness;
+  Vector<GPUNodeLink *, 0> outlink_screen_buffers;
+  std::unique_ptr<GPUScreenBufferLinks> screen_buffer_links;
+  Vector<GPUScreenBuffer, 0> screen_buffers;
   /* List of GPUNodeGraphOutputLink */
   ListBaseT<GPUNodeGraphOutputLink> outlink_aovs;
   ListBaseT<GPUNodeGraphOutputLink> outlink_frame_buffers;

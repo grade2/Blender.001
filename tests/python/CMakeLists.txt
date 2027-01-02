@@ -990,6 +990,26 @@ if(WITH_GPU_RENDER_TESTS)
     --python ${CMAKE_CURRENT_LIST_DIR}/eevee_realtime_sky_viewport.py
   )
   add_blender_test(
+    eevee_material_screen_buffer
+    --python ${CMAKE_CURRENT_LIST_DIR}/eevee_material_screen_buffer.py
+  )
+  add_blender_test(
+    eevee_screen_buffer_history
+    --python ${CMAKE_CURRENT_LIST_DIR}/eevee_screen_buffer_history.py
+  )
+  add_blender_test(
+    eevee_world_screen_buffer
+    --python ${CMAKE_CURRENT_LIST_DIR}/eevee_world_screen_buffer.py
+  )
+  add_blender_test(
+    eevee_world_screen_buffer_chain
+    --python ${CMAKE_CURRENT_LIST_DIR}/eevee_world_screen_buffer_chain.py
+  )
+  add_blender_test(
+    eevee_world_screen_buffer_viewport
+    --python ${CMAKE_CURRENT_LIST_DIR}/eevee_world_screen_buffer_viewport.py
+  )
+  add_blender_test(
     eevee_world_sun_direction
     --python ${CMAKE_CURRENT_LIST_DIR}/eevee_world_sun_direction.py
   )

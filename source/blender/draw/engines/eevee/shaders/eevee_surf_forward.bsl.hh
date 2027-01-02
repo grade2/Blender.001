@@ -116,6 +116,7 @@ struct SurfaceForwardFragOut {
 [[fragment]] [[early_fragment_tests]]
 void surf_forward([[resource_table]] KernelGlobals &kg,
                   [[resource_table]] PipelineConstants &pipe,
+                  [[resource_table, condition(use_surface_screen_buffer)]] const SurfaceScreenBuffer &screen,
                   [[resource_table]] const SurfaceForwardSettings &settings,
                   [[resource_table, condition(use_instance_distance)]] const InstanceDistance &limit,
                   [[resource_table]] LightEvalIterator & /*lights*/,
@@ -188,6 +189,22 @@ void surf_forward([[resource_table]] KernelGlobals &kg,
 
   float noise = util_tx.fetch(frag_co.xy, UTIL_BLUE_NOISE_LAYER).r;
   float closure_rand = fract(noise + sampling.rng_1D_get(SAMPLING_CLOSURE));
+
+  if (pipe.use_surface_screen_buffer) [[static_branch]] {
+    /* Match the surface normal without reading the screen target being produced. */
+    if (screen.material_screen_stage > 0) {
+      fragment_displacement(kg, sd);
+    }
+    if (screen.material_screen_stage != 0) {
+      sd.screen_uv = frag_co.xy * screen.material_pixel_size;
+      sd.screen_history_valid = screen.material_history_valid;
+    }
+    if (screen.material_screen_stage > 0) {
+      closure_weights_reset(kg, sd, closure_rand);
+      frag_out.combined_r = nodetree_screen_buffer(kg, sd, screen.material_screen_stage - 1);
+      return;
+    }
+  }
 
   fragment_displacement(kg, sd);
 

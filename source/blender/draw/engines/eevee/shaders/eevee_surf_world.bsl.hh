@@ -29,6 +29,9 @@ struct SurfWorld {
   [[push_constant]] float world_opacity_fade;
   [[push_constant]] float world_background_blur;
   [[push_constant]] int4 world_coord_packed;
+  [[push_constant]] float2 world_pixel_size;
+  [[push_constant]] int world_write_screen;
+  [[push_constant]] int4 world_history_valid;
 };
 
 struct SurfWorldFragOut {
@@ -51,12 +54,20 @@ void surf_world([[resource_table]] KernelGlobals &kg,
   const ViewMatrices view = views.get(0);
 
   ShadingData sd = init_globals(pipe, uni, interp, view, front_face, frag_co);
+  sd.screen_uv = frag_co.xy * srt.world_pixel_size;
+  sd.screen_history_valid = srt.world_history_valid;
 
   /* View position is passed to keep accuracy. */
   sd.N = view.normal_view_to_world(view.view_incident_vector(interp.P));
   sd.Ng = sd.N;
   sd.P = -sd.N;
   attrib_load(WorldPoint{sd.P});
+
+  /* The producer writes raw data, never environment passes or film opacity. */
+  if (srt.world_write_screen >= 0) {
+    frag_out.background = nodetree_screen_buffer(kg, sd, srt.world_write_screen);
+    return;
+  }
 
   nodetree_surface(kg, sd, 0.0f);
 

@@ -131,9 +131,8 @@ void World::sync()
 
   /* We have to manually test here because we have overrides. */
   blender::World *orig_world = DEG_get_original(bl_world);
-  if (assign_if_different(prev_original_world, orig_world)) {
-    has_update = true;
-  }
+  const bool world_changed = assign_if_different(prev_original_world, orig_world);
+  has_update |= world_changed;
 
   GPUMaterial *gpumat = inst_.shaders.world_shader_get(
       bl_world, ntree, MAT_PIPE_DEFERRED, !wait_ready);
@@ -144,7 +143,16 @@ void World::sync()
     gpumat = inst_.shaders.world_shader_get(bl_world, ntree, MAT_PIPE_DEFERRED, !wait_ready);
   }
   has_update |= sync_sun_directions(gpumat, surface_sun_directions_);
-  inst_.light_probes.sync_world(bl_world, has_update);
+  /* Freeze only the completed environment lighting, not the visible sky or its sampling.
+   * The probe module still forces a capture on resolution or atlas changes. */
+  bool cache_requested = false;
+  for (const GPUScreenBuffer &buffer : GPU_material_screen_buffers(gpumat)) {
+    cache_requested |= buffer.cache_probe;
+  }
+  const bool cache = cache_requested && inst_.is_viewport();
+  const bool reuse = cache && cache_probe_ && !world_changed;
+  inst_.light_probes.sync_world(bl_world, !reuse && (has_update || cache != cache_probe_));
+  cache_probe_ = cache;
   if (inst_.is_viewport() && has_update) {
     inst_.sampling.reset();
   }
@@ -160,8 +168,8 @@ void World::sync()
                                              inst_.film.background_opacity_get();
   float background_blur = inst_.use_studio_light() ? lookdev_world_.background_blur_get() : 0.0;
 
+  inst_.pipelines.world.sync(gpumat, orig_world->id.session_uid);
   inst_.pipelines.background.sync(gpumat, opacity, background_blur);
-  inst_.pipelines.world.sync(gpumat);
 }
 
 void World::sync_volume(const WorldHandle &world_handle, bool wait_ready)

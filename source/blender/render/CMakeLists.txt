@@ -32,6 +32,7 @@ set(SRC
   intern/render_result.cc
   intern/render_types.cc
   intern/eevee_material_frame_buffer.cc
+  intern/eevee_screen_buffer.cc
   intern/texture_image.cc
   intern/texture_margin.cc
   intern/texture_procedural.cc
@@ -42,6 +43,7 @@ set(SRC
   RE_compositor.hh
   RE_eevee_dlss.hh
   RE_eevee_material_frame_buffer.hh
+  RE_eevee_screen_buffer.hh
   RE_engine.h
   RE_multires_bake.h
   RE_pipeline.h

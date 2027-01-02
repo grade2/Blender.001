@@ -73,6 +73,7 @@ void BackgroundPipeline::sync(GPUMaterial *gpumat,
                       DRW_STATE_DEPTH_EQUAL);
   world_ps_.material_set(manager, gpumat, false, inst_.anisotropic_filtering);
   inst_.world.realtime_sky.bind(world_ps_, gpumat);
+  inst_.pipelines.world.bind_screen_buffers(world_ps_, gpumat);
   world_ps_.push_constant("world_opacity_fade", background_opacity);
   world_ps_.push_constant("world_background_blur", square_f(background_blur));
   SphereProbeData &world_data = *static_cast<SphereProbeData *>(&inst_.light_probes.world_sphere_);
@@ -101,7 +102,7 @@ void BackgroundPipeline::clear(View &view)
 void BackgroundPipeline::render(View &view, Framebuffer &combined_fb)
 {
   GPU_framebuffer_bind(combined_fb);
-  inst_.manager->submit(world_ps_, view);
+  inst_.pipelines.world.render_with_buffers(view, world_ps_);
 }
 
 /** \} */
@@ -110,8 +111,9 @@ void BackgroundPipeline::render(View &view, Framebuffer &combined_fb)
 /** \name World Probe Pipeline
  * \{ */
 
-void WorldPipeline::sync(GPUMaterial *gpumat)
+void WorldPipeline::sync(GPUMaterial *gpumat, const unsigned int world_uid)
 {
+  world_uid_ = world_uid;
   const int2 extent(1);
   constexpr eGPUTextureUsage usage = GPU_TEXTURE_USAGE_SHADER_WRITE |
                                      GPU_TEXTURE_USAGE_SHADER_READ;
@@ -120,43 +122,124 @@ void WorldPipeline::sync(GPUMaterial *gpumat)
   dummy_aov_color_tx_.ensure_2d_array(gpu::TextureFormat::SFLOAT_16_16_16_16, extent, 1, usage);
   dummy_aov_value_tx_.ensure_2d_array(gpu::TextureFormat::SFLOAT_16, extent, 1, usage);
 
-  PassSimple &pass = cubemap_face_ps_;
-  pass.init();
-  pass.state_set(DRW_STATE_WRITE_COLOR | DRW_STATE_DEPTH_ALWAYS);
+  const Span<const GPUScreenBuffer> buffers = GPU_material_screen_buffers(gpumat);
+  screen_buffers_.resize(buffers.size());
+  for (const int i : buffers.index_range()) {
+    if (!screen_buffers_[i]) {
+      screen_buffers_[i] = std::make_unique<ScreenBuffer>();
+    }
+    screen_buffers_[i]->settings = buffers[i];
+  }
 
-  Manager &manager = *inst_.manager;
-  pass.material_set(manager, gpumat, false, inst_.anisotropic_filtering);
-  inst_.world.realtime_sky.bind(pass, gpumat);
-  pass.push_constant("world_opacity_fade", 1.0f);
-  pass.push_constant("world_background_blur", 0.0f);
-  pass.push_constant("world_coord_packed", int4(0.0f));
-  pass.bind_texture(RBUFS_UTILITY_TEX_SLOT, inst_.pipelines.utility_tx);
-  pass.bind_image("rp_normal_img", dummy_renderpass_tx_);
-  pass.bind_image("rp_light_img", dummy_renderpass_tx_);
-  pass.bind_image("rp_diffuse_color_img", dummy_renderpass_tx_);
-  pass.bind_image("rp_specular_color_img", dummy_renderpass_tx_);
-  pass.bind_image("rp_emission_img", dummy_renderpass_tx_);
-  pass.bind_image("rp_cryptomatte_img", dummy_cryptomatte_tx_);
-  pass.bind_image("rp_color_img", dummy_aov_color_tx_);
-  pass.bind_image("rp_value_img", dummy_aov_value_tx_);
-  pass.bind_image("aov_color_img", dummy_aov_color_tx_);
-  pass.bind_image("aov_value_img", dummy_aov_value_tx_);
-  pass.bind_ssbo("aov_buf", &inst_.film.aovs_info);
-  /* Required by validation layers. */
-  pass.bind_resources(inst_.cryptomatte);
-  pass.bind_resources(inst_.uniform_data);
-  pass.bind_resources(inst_.sampling);
-  pass.bind_resources(inst_.sphere_probes);
-  pass.bind_resources(inst_.volume_probes);
-  pass.draw_procedural(GPU_PRIM_TRIS, 1, 3);
+  auto setup_pass = [&](PassSimple &pass, int stage) {
+    pass.init();
+    pass.state_set(DRW_STATE_WRITE_COLOR | DRW_STATE_DEPTH_ALWAYS);
+
+    Manager &manager = *inst_.manager;
+    pass.material_set(manager, gpumat, false, inst_.anisotropic_filtering);
+    inst_.world.realtime_sky.bind(pass, gpumat);
+    bind_screen_buffers(pass, gpumat, stage);
+    pass.push_constant("world_opacity_fade", 1.0f);
+    pass.push_constant("world_background_blur", 0.0f);
+    pass.push_constant("world_coord_packed", int4(0.0f));
+    pass.bind_texture(RBUFS_UTILITY_TEX_SLOT, inst_.pipelines.utility_tx);
+    pass.bind_image("rp_normal_img", dummy_renderpass_tx_);
+    pass.bind_image("rp_light_img", dummy_renderpass_tx_);
+    pass.bind_image("rp_diffuse_color_img", dummy_renderpass_tx_);
+    pass.bind_image("rp_specular_color_img", dummy_renderpass_tx_);
+    pass.bind_image("rp_emission_img", dummy_renderpass_tx_);
+    pass.bind_image("rp_cryptomatte_img", dummy_cryptomatte_tx_);
+    pass.bind_image("rp_color_img", dummy_aov_color_tx_);
+    pass.bind_image("rp_value_img", dummy_aov_value_tx_);
+    pass.bind_image("aov_color_img", dummy_aov_color_tx_);
+    pass.bind_image("aov_value_img", dummy_aov_value_tx_);
+    pass.bind_ssbo("aov_buf", &inst_.film.aovs_info);
+    /* Required by validation layers. */
+    pass.bind_resources(inst_.cryptomatte);
+    pass.bind_resources(inst_.uniform_data);
+    pass.bind_resources(inst_.sampling);
+    pass.bind_resources(inst_.sphere_probes);
+    pass.bind_resources(inst_.volume_probes);
+    pass.draw_procedural(GPU_PRIM_TRIS, 1, 3);
+  };
+  setup_pass(cubemap_face_ps_, -1);
+  for (const int i : buffers.index_range()) {
+    setup_pass(screen_buffers_[i]->pass, i);
+  }
 
   /* Split the rendering of the world in two passes. */
   use_lightpath_node_ = GPU_material_flag_get(gpumat, GPU_MATFLAG_IS_DIFFUSE_OR_GLOSSY_RAY_FLAG);
 }
 
+void WorldPipeline::bind_screen_buffers(PassSimple &pass, GPUMaterial *gpumat, int stage)
+{
+  /* A negative stage shades the final background, after every producer has run. */
+  pass.push_constant("world_write_screen", stage);
+  pass.push_constant("world_pixel_size", &pixel_size_);
+  pass.push_constant("world_history_valid", &history_valid_);
+  const int consumer = stage < 0 ? int(screen_buffers_.size()) : stage;
+  for (GPUMaterialTexture &tex : GPU_material_textures(gpumat)) {
+    if (!tex.is_screen_buffer) {
+      continue;
+    }
+    /* All stages share one shader. Never sample a future, expired or currently attached target. */
+    const int i = tex.screen_buffer_index;
+    gpu::Texture **input = &dummy_renderpass_tx_;
+    if (i >= 0 && tex.screen_buffer_previous) {
+      input = &screen_buffers_[i]->target.previous;
+    }
+    else if (i >= 0 && i < consumer && consumer <= screen_buffers_[i]->settings.last_use) {
+      input = &screen_buffers_[i]->target.input;
+    }
+    pass.bind_texture(tex.sampler_name, input, GPUSamplerState{GPU_SAMPLER_FILTERING_LINEAR});
+  }
+}
+
+void WorldPipeline::render_with_buffers(View &view, PassSimple &pass)
+{
+  if (screen_buffers_.is_empty()) {
+    inst_.manager->submit(pass, view);
+    return;
+  }
+  gpu::FrameBuffer *target = GPU_framebuffer_active_get();
+  int viewport[4];
+  GPU_framebuffer_viewport_get(target, viewport);
+  const int2 size(viewport[2], viewport[3]);
+  /* Probe faces neither read nor overwrite the camera history. */
+  history_valid_ = int4(0);
+  for (auto &buffer : screen_buffers_) {
+    buffer->target.prepare(
+        inst_, world_uid_, buffer->settings, size, history_valid_, &pass != &cubemap_face_ps_);
+  }
+  for (const int stage : screen_buffers_.index_range()) {
+    ScreenBuffer &buffer = *screen_buffers_[stage];
+    const int2 extent = math::divide_ceil(size, int2(buffer.settings.divisor));
+    gpu::Texture *result = buffer.target.acquire(buffer.settings, extent);
+    screen_fb_.ensure(GPU_ATTACHMENT_NONE, GPU_ATTACHMENT_TEXTURE(result));
+    GPU_framebuffer_bind(screen_fb_);
+    pixel_size_ = 1.0f / float2(extent);
+    inst_.manager->submit(buffer.pass, view);
+    GPU_framebuffer_bind(target);
+    GPU_memory_barrier(GPU_BARRIER_TEXTURE_FETCH | GPU_BARRIER_FRAMEBUFFER);
+    buffer.target.input = result;
+
+    /* Return dead inputs to the pool before allocating the next output. */
+    for (const int i : IndexRange(stage)) {
+      if (screen_buffers_[i]->settings.last_use == stage) {
+        screen_buffers_[i]->target.transient.release();
+      }
+    }
+  }
+  pixel_size_ = 1.0f / float2(size);
+  inst_.manager->submit(pass, view);
+  for (auto &buffer : screen_buffers_) {
+    buffer->target.release();
+  }
+}
+
 void WorldPipeline::render(View &view)
 {
-  inst_.manager->submit(cubemap_face_ps_, view);
+  render_with_buffers(view, cubemap_face_ps_);
 }
 
 /** \} */
@@ -436,6 +519,7 @@ void Prepass::render(View &view,
 
 void ForwardPipeline::sync()
 {
+  screen_buffers.begin_sync();
   instance_stencil_.sync();
   camera_forward_ = inst_.camera.forward();
   has_opaque_ = false;
@@ -619,6 +703,7 @@ void ForwardPipeline::transparent_add(const Object *ob,
     PassMain::Sub *pass = &transparent_ps_.sub(GPU_material_get_name(gpumat), sorting_value);
     pass->state_set(prepass_state);
     pass->material_set(*inst_.manager, gpumat, true, inst_.anisotropic_filtering);
+    inst_.pipelines.bind_inactive_screen_buffers(*pass, gpumat);
     if (bind_previous_layer) {
       pass->bind_texture(HIZ_PREVIOUS_LAYER_TEX_SLOT, &inst_.hiz_buffer.back.ref_tx_);
       pass->bind_texture(RADIANCE_PREVIOUS_LAYER_TEX_SLOT, &inst_.render_buffers.combined_tx);
@@ -651,6 +736,7 @@ void ForwardPipeline::transparent_add(const Object *ob,
     }
     const auto bind_material = [&](PassMain::Sub &target) {
       target.material_set(*inst_.manager, gpumat, true, inst_.anisotropic_filtering);
+      inst_.pipelines.bind_inactive_screen_buffers(target, gpumat);
       if (stencil.max_distance > 0.0f) {
         target.bind_texture(STENCIL_DEPTH_TEX_SLOT, &inst_.render_buffers.depth_tx);
         target.push_constant("stencil_max_distance", stencil.max_distance);
@@ -772,7 +858,9 @@ void ForwardPipeline::render(View &view,
   }
 
   if (has_opaque_) {
+    screen_buffers.render(inst_, view, depth_tx, extent);
     inst_.manager->submit(opaque_ps_, view);
+    screen_buffers.release();
   }
 
   GPU_debug_group_end();
@@ -891,6 +979,7 @@ PassMain::Sub *DeferredLayerBase::gbuffer_material_pass(Instance &inst,
 
 void DeferredLayer::begin_sync()
 {
+  screen_buffers_.begin_sync();
   /* Make alpha hash scale sub-pixel so that it converges to a noise free image.
    * If there is motion, use pixel scale for stability. */
   bool alpha_hash_subpixel_scale = !inst_.is_viewport() || !inst_.velocity.camera_has_motion();
@@ -1234,8 +1323,14 @@ gpu::Texture *DeferredLayer::render(View &render_view,
   inst_.sphere_probes.set_view(render_view);
   inst_.shadows.render(render_view, extent);
 
+  if (!screen_buffers_.is_empty()) {
+    TextureFromPool copy("Material.ScreenBuffer.Depth");
+    gpu::Texture *depth = inst_.pipelines.forward.screen_buffer_depth(render_view, copy, extent);
+    screen_buffers_.render(inst_, render_view, depth, extent);
+  }
   inst_.gbuffer.bind(gbuffer_fb);
   inst_.manager->submit(gbuffer_ps_, render_view);
+  screen_buffers_.release();
 
   /* Only three layers of closures are ever written,. */
   direct_radiance_txs_.acquire_2d_array(

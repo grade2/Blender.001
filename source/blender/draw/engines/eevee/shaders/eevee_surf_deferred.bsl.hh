@@ -120,6 +120,7 @@ struct DeferredFragOut {
 [[fragment]] [[early_fragment_tests]]
 void surf_deferred([[resource_table]] KernelGlobals &kg,
                    [[resource_table]] PipelineConstants &pipe,
+                   [[resource_table, condition(use_surface_screen_buffer)]] const SurfaceScreenBuffer &screen,
                    [[resource_table]] SurfaceDeferred &srt,
                    [[resource_table]] gbuffer::PackParameters &gbuf_params,
                    [[resource_table]] RenderPassOutput &render_passes,
@@ -165,6 +166,22 @@ void surf_deferred([[resource_table]] KernelGlobals &kg,
 
   float noise = util_tx.fetch(frag_co.xy, UTIL_BLUE_NOISE_LAYER).r;
   float closure_rand = fract(noise + sampling.rng_1D_get(SAMPLING_CLOSURE));
+
+  if (pipe.use_surface_screen_buffer) [[static_branch]] {
+    /* Match the surface normal without reading the screen target being produced. */
+    if (screen.material_screen_stage > 0) {
+      fragment_displacement(kg, sd);
+    }
+    if (screen.material_screen_stage != 0) {
+      sd.screen_uv = frag_co.xy * screen.material_pixel_size;
+      sd.screen_history_valid = screen.material_history_valid;
+    }
+    if (screen.material_screen_stage > 0) {
+      closure_weights_reset(kg, sd, closure_rand);
+      frag_out.radiance = nodetree_screen_buffer(kg, sd, screen.material_screen_stage - 1);
+      return;
+    }
+  }
 
   sd.thickness = Thickness::from(nodetree_thickness(kg, sd),
                                  ThicknessMode(kg.nt.node_tree.thickness_mode));

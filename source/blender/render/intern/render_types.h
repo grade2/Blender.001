@@ -25,6 +25,7 @@
 #include "RE_compositor.hh"
 #include "RE_eevee_dlss.hh"
 #include "RE_eevee_material_frame_buffer.hh"
+#include "RE_eevee_screen_buffer.hh"
 #include "RE_pipeline.h"
 
 #include "tile_highlight.h"
@@ -203,6 +204,8 @@ struct RenderDisplay {
 
   eevee::MaterialFrameBufferHistory &eevee_material_frame_buffer_history_get(
       unsigned int scene_uid, const char *layer_name, const char *view_name);
+  eevee::ScreenBufferHistory &eevee_screen_buffer_history_get(
+      unsigned int scene_uid, const char *layer_name, const char *view_name);
 
   void free_gpu_context();
 
@@ -247,6 +250,7 @@ struct RenderDisplay {
   std::map<SceneLayerViewKey, eevee::DLSSHistory> eevee_dlss_histories_;
   std::map<SceneLayerViewKey, eevee::MaterialFrameBufferHistory>
       eevee_material_frame_buffer_histories_;
+  std::map<SceneLayerViewKey, eevee::ScreenBufferHistory> eevee_screen_buffer_histories_;
 };
 
 /* **************** defines ********************* */

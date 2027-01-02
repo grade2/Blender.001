@@ -33,6 +33,23 @@ namespace eevee {
 class Instance;
 struct RayTraceBuffer;
 
+/** A history writer renders directly into the pending texture. Other stages stay pooled. */
+struct ScreenBufferTarget {
+  TextureFromPool transient{"ScreenBuffer"};
+  gpu::Texture *pending = nullptr;
+  gpu::Texture *previous = nullptr;
+  gpu::Texture *input = nullptr;
+
+  void prepare(Instance &inst,
+               unsigned int owner_uid,
+               const GPUScreenBuffer &settings,
+               int2 extent,
+               int4 &valid,
+               bool camera_view = true);
+  gpu::Texture *acquire(const GPUScreenBuffer &settings, int2 size);
+  void release();
+};
+
 /* -------------------------------------------------------------------- */
 /** \name World Background Pipeline
  *
@@ -72,14 +89,27 @@ class WorldPipeline {
   Texture dummy_aov_color_tx_;
   Texture dummy_aov_value_tx_;
 
+  struct ScreenBuffer {
+    PassSimple pass = {"World.ScreenBuffer"};
+    ScreenBufferTarget target;
+    GPUScreenBuffer settings;
+  };
+
   PassSimple cubemap_face_ps_ = {"World.Probe"};
+  Vector<std::unique_ptr<ScreenBuffer>> screen_buffers_;
+  Framebuffer screen_fb_ = {"World.ScreenBuffer"};
+  float2 pixel_size_ = float2(0.0f);
+  int4 history_valid_ = int4(0);
+  unsigned int world_uid_ = 0;
 
   bool use_lightpath_node_ = false;
 
  public:
   WorldPipeline(Instance &inst) : inst_(inst) {};
 
-  void sync(GPUMaterial *gpumat);
+  void sync(GPUMaterial *gpumat, unsigned int world_uid);
+  void bind_screen_buffers(PassSimple &pass, GPUMaterial *gpumat, int stage = -1);
+  void render_with_buffers(View &view, PassSimple &pass);
   void render(View &view);
 
   /* NOTE: Is valid after WorldPipeline::sync. */
@@ -195,6 +225,43 @@ class Prepass {
  * Handles alpha blended surfaces and NPR materials (using Closure to RGBA).
  * \{ */
 
+/** One replayable geometry pass per opaque mesh material, scoped to its depth layer. */
+class MaterialScreenBuffers {
+  struct Chain {
+    PassMain pass{"Material.ScreenBuffer"};
+    Array<ScreenBufferTarget> outputs;
+    unsigned int material_uid = 0;
+    int4 history_valid = int4(0);
+    int stage = 0;
+    float2 pixel_size = float2(0.0f);
+
+    explicit Chain(int count) : outputs(count) {}
+  };
+  Map<GPUMaterial *, std::unique_ptr<Chain>> chains_;
+  Framebuffer framebuffer_{"Material.ScreenBuffer"};
+
+ public:
+  void begin_sync()
+  {
+    chains_.clear();
+  }
+
+  bool is_empty() const
+  {
+    return chains_.is_empty();
+  }
+
+  PassMain::Sub *add(Instance &inst,
+                     blender::Material *material,
+                     GPUMaterial *gpumat,
+                     PassMain::Sub &surface,
+                     gpu::Texture **radiance_behind);
+  void render(Instance &inst, View &view, gpu::Texture *depth, int2 extent);
+  void release();
+};
+
+gpu::TextureFormat screen_buffer_format(int format);
+
 class ForwardPipeline {
  private:
   Instance &inst_;
@@ -239,6 +306,8 @@ class ForwardPipeline {
   } transp_buffer_;
 
  public:
+  MaterialScreenBuffers screen_buffers;
+
   ForwardPipeline(Instance &inst) : inst_(inst) {}
 
   void sync();
@@ -262,6 +331,7 @@ class ForwardPipeline {
                        InstanceStencilSettings stencil = {});
 
   bool use_colored_transparency() const;
+  gpu::Texture *screen_buffer_depth(View &view, TextureFromPool &copy, int2 extent);
 
   void render(View &view,
               gpu::Texture *depth_tx,
@@ -364,6 +434,7 @@ class DeferredLayer : DeferredLayerBase {
 
  private:
   Instance &inst_;
+  MaterialScreenBuffers screen_buffers_;
 
   static constexpr int max_lighting_tile_count_ = 128 * 128;
 
@@ -474,6 +545,16 @@ class DeferredPipeline {
                              bool has_motion,
                              bool hide_from_raycast);
   PassMain::Sub *material_add(blender::Material *blender_mat, GPUMaterial *gpumat);
+
+  PassMain::Sub *screen_buffer_add(Instance &inst,
+                                   blender::Material *material,
+                                   GPUMaterial *gpumat,
+                                   PassMain::Sub &surface)
+  {
+    DeferredLayer &layer = (material->blend_flag & MA_BL_SS_REFRACTION) ? refraction_layer_ :
+                                                                         opaque_layer_;
+    return layer.screen_buffers_.add(inst, material, gpumat, surface, &layer.radiance_behind_tx_);
+  }
 
   void render(View &main_view,
               View &render_view,
@@ -868,6 +949,37 @@ class UtilityTexture : public Texture {
 
 class PipelineModule {
  public:
+  Texture screen_buffer_dummy{"Material.ScreenBuffer.Dummy"};
+
+  gpu::Texture *screen_buffer_fallback()
+  {
+    if (!screen_buffer_dummy.is_valid()) {
+      const float4 black(0.0f);
+      screen_buffer_dummy.ensure_2d(
+          gpu::TextureFormat::SFLOAT_16_16_16_16, int2(1), GPU_TEXTURE_USAGE_SHADER_READ, black);
+    }
+    return screen_buffer_dummy;
+  }
+
+  template<typename Pass>
+  void bind_inactive_screen_buffers(Pass &pass, GPUMaterial *gpumat, bool surface_interface = false)
+  {
+    if (GPU_material_screen_buffers(gpumat).is_empty()) {
+      return;
+    }
+    /* Off-camera variants and discarded vertex-field draws can share the surface interface. */
+    for (GPUMaterialTexture &texture : GPU_material_textures(gpumat)) {
+      if (texture.is_screen_buffer) {
+        pass.bind_texture(texture.sampler_name, screen_buffer_fallback());
+      }
+    }
+    if (surface_interface) {
+      pass.push_constant("material_screen_stage", 0);
+      pass.push_constant("material_pixel_size", float2(0.0f));
+      pass.push_constant("material_history_valid", int4(0));
+    }
+  }
+
   BackgroundPipeline background;
   WorldPipeline world;
   WorldVolumePipeline world_volume;

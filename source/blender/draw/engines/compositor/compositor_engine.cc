@@ -327,8 +327,8 @@ class Context : public compositor::Context {
   compositor::Result crop_pass(const compositor::Result &pass)
   {
     const char *shader_name = pass.type() == compositor::ResultType::Float ?
-                                  "compositor_image_crop_float" :
-                                  "compositor_image_crop_float4";
+                                  "compositor_crop_image_float" :
+                                  "compositor_crop_image_float4";
     gpu::Shader *shader = this->get_shader(shader_name, pass.precision());
     GPU_shader_bind(shader);
 
@@ -341,7 +341,12 @@ class Context : public compositor::Context {
 
     compositor::Result cropped_pass = this->create_result(pass.type(), pass.precision());
     cropped_pass.allocate_texture(this->get_compositing_domain());
-    cropped_pass.bind_as_image(shader, "output_img");
+    if (pass.type() == compositor::ResultType::Float) {
+      cropped_pass.bind_as_image(shader, "output_float_img");
+    }
+    else {
+      cropped_pass.bind_as_image(shader, "output_float4_img");
+    }
 
     compositor::compute_dispatch_threads_at_least(shader, cropped_pass.domain().data_size);
 

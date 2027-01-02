@@ -43,6 +43,7 @@ struct PipelineConstants {
   [[compilation_constant]] bool use_instance_distance;
   [[compilation_constant]] bool use_instance_smooth;
   [[compilation_constant]] bool use_instance_state;
+  [[compilation_constant]] bool use_surface_screen_buffer;
   [[compilation_constant]] bool use_material_frame_buffer;
   [[compilation_constant]] bool use_material_frame_writer;
   [[compilation_constant]] int closure_bin_count;

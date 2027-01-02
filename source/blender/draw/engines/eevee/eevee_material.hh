@@ -323,6 +323,8 @@ struct ShaderKey {
 struct MaterialPass {
   GPUMaterial *gpumat = nullptr;
   PassMain::Sub *sub_pass = nullptr;
+  /* Shares the geometry and vertex-field bindings of the main draw, not its render targets. */
+  PassMain::Sub *screen_pass = nullptr;
 };
 
 struct Material {
